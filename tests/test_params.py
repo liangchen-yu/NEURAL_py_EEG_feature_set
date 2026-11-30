@@ -96,6 +96,15 @@ def direct(feature, params, data=DATA):
                         x, FS, feature, np.array(CHANNELS), copy.deepcopy(params["connectivity"]))
             return result
         result = np.full((len(CHANNELS), len(epochs[0]), n_bands), np.nan)
+        windows = generate_all_features.reeg_windows(len(eeg), FS, params) if group == "rEEG" else None
+        if windows is not None:  # rEEG's own windows, each in the row of the ordinary epoch it starts with
+            rows = generate_all_features.reeg_window_rows(windows, len(eeg), FS, params)
+            for c, channel in enumerate(CHANNELS):
+                for (start, stop), row in zip(windows, rows):
+                    x = eeg[channel].to_numpy(dtype=float)[start:stop]
+                    if used(x):
+                        result[c, row] = MAIN[group](x, FS, feature, copy.deepcopy(params[group]))
+            return result
         for c in range(len(CHANNELS)):
             for e, x in enumerate(epochs[c]):
                 if used(x):
@@ -119,14 +128,30 @@ def test_params_none_equals_explicit_defaults():
     assert_same_outputs(run(features), run(features, NEURAL_parameters.NEURAL_parameters()))
 
 
-def test_original_settings_are_the_current_defaults():
+# The defaults changed to those of neural_eeg_features 0.6.1 so far:
+# (group or None, key): (original value, current default)
+CHANGED_DEFAULTS = {
+    ("rEEG", "freq_bands"): ([[0.5, 4], [4, 7], [7, 13], [13, 30]], [1, 20]),
+    ("rEEG", "EPOCH_LENGTH"): (None, 128),
+    ("rEEG", "EPOCH_OVERLAP"): (None, 50),
+}
+
+
+def test_original_settings_differ_from_the_defaults_only_as_listed():
     """The settings written out in neural_outputs.original_settings() (those
-    of the original NEURAL, commit 78c9425) equal this repository's
-    defaults, and have their structure. When a default changes to that of
-    neural_eeg_features 0.6.1, this test lists the change."""
+    of the original NEURAL, commit 78c9425) have the structure of this
+    repository's defaults and equal them except for the defaults changed to
+    those of neural_eeg_features 0.6.1 (CHANGED_DEFAULTS; each change of
+    step 3 adds its own)."""
     original = neural_outputs.original_settings()
     NEURAL_parameters.check_parameters(original)
-    assert original == NEURAL_parameters.NEURAL_parameters()
+    default = NEURAL_parameters.NEURAL_parameters()
+    for (group, key), (old, new) in CHANGED_DEFAULTS.items():
+        where_original = original if group is None else original[group]
+        where_default = default if group is None else default[group]
+        assert (where_original[key], where_default[key]) == (old, new), (group, key)
+        where_original[key] = where_default[key]
+    assert original == default
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +188,9 @@ SETTINGS_CASES = [
     ("rEEG_upper_margin", {"rEEG.window_type": "hann"}, DATA),
     ("rEEG_lower_margin", {"rEEG.freq_bands": TWO_BANDS}, DATA),
     ("rEEG_asymmetry", {"rEEG.FILTER_REPLACE_ARTEFACTS": "zeros"}, DATA_NAN),
+    ("rEEG_median", {"rEEG.EPOCH_LENGTH": 64}, DATA),  # 3 windows (0, 32, 64 s) instead of 1
+    ("rEEG_CV", {"rEEG.EPOCH_LENGTH": 64, "rEEG.EPOCH_OVERLAP": 0}, DATA),  # 2 windows (0, 64 s)
+    ("rEEG_median", {"rEEG.EPOCH_LENGTH": None, "rEEG.EPOCH_OVERLAP": None}, DATA),  # the ordinary epochs
     ("FD", {"FD.method": "katz"}, DATA),
     ("FD", {"FD.qmax": 10}, DATA),
     ("FD", {"FD.freq_bands": [1, 20]}, DATA),
@@ -284,42 +312,54 @@ def test_log_linear_switch_reaches_rEEG(monkeypatch):
     assert calls and set(calls) == {1}
 
 
-@pytest.mark.xfail(strict=True, reason="gen_rEEG's log-linear scaling never changes a value: its condition is "
-                                       "inverted ('if not ihigh', also in the original 78c9425)")
 def test_log_linear_switch_changes_rEEG():
-    """The switch should scale ranges above 50 to 50 * log(range) / log(50)
-    (as the reference package's reeg.range_trace does); these signals have
-    such ranges, so the values should change."""
+    """The switch scales ranges above 50 to 50 * log(range) / log(50) (as the
+    reference package's reeg.range_trace); these signals have such ranges, so
+    the values change, as the feature function computes them with it.
+    (Before 3c the condition was inverted and nothing changed.)"""
     old = per_epoch_values("rEEG_upper_margin", run(["rEEG_upper_margin"]))
     assert np.nanmax(old) > 50
-    new = per_epoch_values("rEEG_upper_margin", run(["rEEG_upper_margin"], change(**{"rEEG.APPLY_LOG_LINEAR_SCALE": 1})))
+    params = change(**{"rEEG.APPLY_LOG_LINEAR_SCALE": 1})
+    new = per_epoch_values("rEEG_upper_margin", run(["rEEG_upper_margin"], params))
     assert not np.array_equal(new, old, equal_nan=True)
+    np.testing.assert_array_equal(new, direct("rEEG_upper_margin", params))
 
 
 # ---------------------------------------------------------------------------
 # Column names: one band, distinct names for distinct bands, the feature set
 # ---------------------------------------------------------------------------
 FOUR = ["05_4", "4_7", "7_13", "13_30"]
-# The column names of the default call, as the original NEURAL names them
-# (written out; the regression tests check the non-IBI ones against the
-# reference files too).
-DEFAULT_COLUMNS = [
-    "%s__%s" % (feature, band)
-    for feature, bands in [
-        ("spectral_power", FOUR), ("spectral_relative_power", FOUR), ("spectral_flatness", FOUR),
-        ("spectral_diff", FOUR), ("spectral_entropy", FOUR), ("spectral_edge_frequency", ["05_30"]),
-        ("FD", ["05_30"]), ("amplitude_skew", FOUR), ("amplitude_kurtosis", FOUR), ("amplitude_env_mean", FOUR),
-        ("amplitude_env_SD", FOUR), ("connectivity_BSI", FOUR), ("connectivity_corr", FOUR),
-        ("connectivity_coh_mean", FOUR), ("rEEG_median", FOUR), ("rEEG_lower_margin", FOUR),
-        ("rEEG_upper_margin", FOUR), ("rEEG_CV", FOUR), ("rEEG_asymmetry", FOUR), ("IBI_length_max", ["05_30"]),
-        ("IBI_length_median", ["05_30"]), ("IBI_burst_prc", ["05_30"]), ("IBI_burst_number", ["05_30"])]
-    for band in bands]
 
 
-def test_default_column_names_are_unchanged():
-    assert len(DEFAULT_COLUMNS) == 74
-    for params in (NEURAL_parameters.NEURAL_parameters(), neural_outputs.original_settings()):
-        assert generate_all_features.get_feature_names(params, params["FEATURE_SET_ALL"]) == DEFAULT_COLUMNS
+def columns(reeg_bands):
+    return [
+        "%s__%s" % (feature, band)
+        for feature, bands in [
+            ("spectral_power", FOUR), ("spectral_relative_power", FOUR), ("spectral_flatness", FOUR),
+            ("spectral_diff", FOUR), ("spectral_entropy", FOUR), ("spectral_edge_frequency", ["05_30"]),
+            ("FD", ["05_30"]), ("amplitude_skew", FOUR), ("amplitude_kurtosis", FOUR), ("amplitude_env_mean", FOUR),
+            ("amplitude_env_SD", FOUR), ("connectivity_BSI", FOUR), ("connectivity_corr", FOUR),
+            ("connectivity_coh_mean", FOUR), ("rEEG_median", reeg_bands), ("rEEG_lower_margin", reeg_bands),
+            ("rEEG_upper_margin", reeg_bands), ("rEEG_CV", reeg_bands), ("rEEG_asymmetry", reeg_bands),
+            ("IBI_length_max", ["05_30"]), ("IBI_length_median", ["05_30"]), ("IBI_burst_prc", ["05_30"]),
+            ("IBI_burst_number", ["05_30"])]
+        for band in bands]
+
+
+# The column names of the full feature set, written out: with the original
+# NEURAL's settings as it names them (the regression tests check the non-IBI
+# ones against the reference files too), and with the defaults (one rEEG
+# band, 1-20 Hz, since 3c).
+ORIGINAL_COLUMNS = columns(FOUR)
+DEFAULT_COLUMNS = columns(["1_20"])
+
+
+def test_column_names_of_the_full_feature_set():
+    assert len(ORIGINAL_COLUMNS) == 74 and len(DEFAULT_COLUMNS) == 59
+    params = neural_outputs.original_settings()
+    assert generate_all_features.get_feature_names(params, params["FEATURE_SET_ALL"]) == ORIGINAL_COLUMNS
+    params = NEURAL_parameters.NEURAL_parameters()
+    assert generate_all_features.get_feature_names(params, params["FEATURE_SET_ALL"]) == DEFAULT_COLUMNS
 
 
 @pytest.mark.parametrize("edge, label", [
@@ -349,7 +389,7 @@ def test_one_band(group, feature, as_array):
     out = run([feature], params)
     assert out[1] == [feature + "__05_4"]
     np.testing.assert_array_equal(per_epoch_values(feature, out), direct(feature, params))
-    if feature != "FD":  # the first default band is also [0.5, 4]: the same values
+    if group not in ("FD", "rEEG"):  # the first default band is also [0.5, 4]: the same values
         np.testing.assert_array_equal(per_epoch_values(feature, out)[..., 0],
                                       per_epoch_values(feature, run([feature]))[..., 0])
 
@@ -396,7 +436,7 @@ def test_feat_set_decides_the_features_and_columns():
     assert_same_outputs(out, run(["spectral_power"]))
     params = change(FEATURE_SET_ALL=["rEEG_CV"])
     names = run(["spectral_power", "FD", "rEEG_CV"], params)[1]
-    assert names == ["rEEG_CV__05_4", "rEEG_CV__4_7", "rEEG_CV__7_13", "rEEG_CV__13_30",
+    assert names == ["rEEG_CV__1_20",
                      "spectral_power__05_4", "spectral_power__4_7", "spectral_power__7_13", "spectral_power__13_30",
                      "FD__05_30"]
     # with the defaults, as before: the order of FEATURE_SET_ALL, whatever the order of feat_set
@@ -457,11 +497,12 @@ def test_supported_names_outside_a_custom_feature_set_all_are_accepted(monkeypat
 def test_top_level_freq_bands():
     """Assigning a new list to the top-level FREQ_BANDS changes nothing: each
     group has its own 'freq_bands'. In NEURAL_parameters(), the spectral,
-    amplitude, rEEG and connectivity 'freq_bands' are that same list object,
-    so editing it in place changes those four groups (not FD's band or the
-    spectral total band, which are separate lists). FILTER_REPLACE_ARTEFACTS
-    is text and cannot be edited in place; assigning it changes nothing."""
-    features = ["spectral_power", "amplitude_env_mean", "rEEG_median", "connectivity_BSI", "FD",
+    amplitude and connectivity 'freq_bands' are that same list object, so
+    editing it in place changes those three groups (not rEEG's band, FD's
+    band or the spectral total band, which are separate lists; rEEG's since
+    3c). FILTER_REPLACE_ARTEFACTS is text and cannot be edited in place;
+    assigning it changes nothing."""
+    features = ["spectral_power", "amplitude_env_mean", "connectivity_BSI", "rEEG_median", "FD",
                 "spectral_edge_frequency"]
     default = run(features)
     assigned = change(FREQ_BANDS=[[1, 3], [3, 20]], FILTER_REPLACE_ARTEFACTS="zeros")
@@ -469,9 +510,9 @@ def test_top_level_freq_bands():
     edited = NEURAL_parameters.NEURAL_parameters()
     edited["FREQ_BANDS"][0][1] = 3  # [0.5, 4] becomes [0.5, 3] in place
     names = run(features, edited)[1]
-    for feature in features[:4]:
+    for feature in features[:3]:
         assert feature + "__05_3" in names and feature + "__05_4" not in names
-    assert "FD__05_30" in names and "spectral_edge_frequency__05_30" in names
+    assert "rEEG_median__1_20" in names and "FD__05_30" in names and "spectral_edge_frequency__05_30" in names
 
 
 # ---------------------------------------------------------------------------

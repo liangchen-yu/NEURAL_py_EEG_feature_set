@@ -191,7 +191,8 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   `EEG_DATA_DIR` or `EEG_DATA_DIR_CSV`: the rate after preprocessing is
   `main_preprocessing`'s `Fs_new` argument) or the top-level `FREQ_BANDS` and
   `FILTER_REPLACE_ARTEFACTS` (the groups have their own; editing the `FREQ_BANDS` list in
-  place does change the spectral, amplitude, rEEG and connectivity groups, which share it).
+  place does change the spectral, amplitude and connectivity groups, which share it; rEEG
+  too until 3c).
   - Column names (`get_feature_names`, `add_feat_data_to_array`, now through
     `feature_band_edges`, `band_edge_label` and `feature_column_names`), three faults that
     also occur with an edited `NEURAL_parameters()` on the previous code: a single band
@@ -232,6 +233,37 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   compares this NEURAL at its defaults with them, per feature, input and level (summary, per
   channel, per epoch); each comparison that cannot pass yet is a strict expected failure naming
   the change that will make it pass (3c-3f, steps 4-6). Existing reference files unchanged.
+- **rEEG at the reference package's defaults** (3c): **default rEEG values change.**
+  - One band, 1-20 Hz (`params['rEEG']['freq_bands'] = [1, 20]`; before: the four common
+    bands), so a default call has 59 columns instead of 74 (`rEEG_<feature>__1_20`).
+  - rEEG's own summary windows, 128 s with 50 % overlap (new `params['rEEG']['EPOCH_LENGTH']`
+    and `['EPOCH_OVERLAP']`; before: the ordinary epochs), made as in the reference package
+    (`generate_all_features.reeg_windows`): each window holds whole 2 s range windows and
+    starts at a multiple of the step (64 s at whole-number rates; at 63.93 Hz a window is
+    8128 samples). Checked against the reference package on 28 recording lengths at 64, 256
+    and 63.93 Hz (starts, lengths, counts and minimum length all equal), and at 0 % overlap.
+  - In `feats_median_ch` and `feats_per_epochs` (one row per ordinary epoch), each window's
+    value is in the row of the ordinary epoch starting with it, else of the last complete one
+    starting before it (non-integer rates); the other rows of the rEEG columns are NaN (300 s
+    at 64 Hz: rows 0, 2 and 4 of 8). Windows sharing a row (ordinary epochs too coarse for the
+    rEEG windows) raise `ValueError` naming the windows, the row and both pairs of settings.
+    rEEG's `EPOCH_LENGTH` must be above 0 s and its `EPOCH_OVERLAP` from 0 to 99 % (as in the
+    reference package), or both `None`; otherwise `ValueError` names the key.
+  - A recording shorter than one rEEG window (128 s, `int(128 * Fs)` samples) raises
+    `ValueError` when an rEEG feature (or the default set) is requested, before any feature
+    is computed, as in the reference package; other requests are unaffected.
+  - `APPLY_LOG_LINEAR_SCALE` (default 0, as the reference package's `log_linear=False`) now
+    scales ranges above 50 to `50 * log(range) / log(50)`, as the reference package (equal
+    bit for bit on the tested arrays). Before, its condition was inverted (also in the
+    original NEURAL) and it never changed a value.
+  - The original rEEG: `params['rEEG'].update(freq_bands=[[0.5, 4], [4, 7], [7, 13], [13, 30]],
+    EPOCH_LENGTH=None, EPOCH_OVERLAP=None)` (both None: the ordinary epochs); the tests pass
+    it, and all stored outputs at the original settings are identical to before. The rEEG
+    comparisons with the reference fixtures still need step 4 (filters): with the reference's
+    whole-recording filter emulated in memory they all pass (`tests/test_neural_eeg_features_defaults.py`).
+    Other inputs can also need step 5: a window at least half missing gives NaN here, a value
+    in the reference package.
+    New: `tests/test_reeg_windows.py`.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

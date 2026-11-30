@@ -111,6 +111,10 @@ def original_settings():
     params['rEEG']['overlap'] = 0
     params['rEEG']['APPLY_LOG_LINEAR_SCALE'] = 0
     params['rEEG']['freq_bands'] = params['FREQ_BANDS']
+    # Settings this repository added (the original has no such keys), set to
+    # the original's behaviour: rEEG on the ordinary epochs.
+    params['rEEG']['EPOCH_LENGTH'] = None
+    params['rEEG']['EPOCH_OVERLAP'] = None
     params['connectivity']['method'] = 'bartlett-PSD'
     params['connectivity']['freq_bands'] = params['FREQ_BANDS']
     params['connectivity']['L_window'] = 8

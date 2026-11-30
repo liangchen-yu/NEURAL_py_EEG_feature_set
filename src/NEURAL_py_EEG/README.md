@@ -146,7 +146,12 @@ frequency, raises `ValueError`; a band that contains no FFT bin gives NaN. Only 
 epochs are used, as in neural_eeg_features 0.6.1: samples at the end that do not fill
 another epoch are not used, and a recording shorter than one epoch (with the current
 default of 64 s epochs and 50 % overlap, temporary until step 3) raises
-`ValueError` when an epoch-based feature is requested. See
+`ValueError` when an epoch-based feature is requested. The rEEG features have one band,
+1-20 Hz, and use their own 128 s windows with 50 % overlap, as in neural_eeg_features
+0.6.1, so they need at least 128 s; their values are in the rows of the ordinary epochs
+starting with their windows or, if none starts there, of the last complete one starting
+before; if two rEEG windows fall in one row (ordinary epochs too coarse for the rEEG
+windows), `ValueError` says which. See
 `docs/CHANGES_vs_neural_eeg_features_0.6.1.md` in the repository.
 
 

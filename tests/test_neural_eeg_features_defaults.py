@@ -29,6 +29,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import signal
 
 import make_reference_neural_eeg_features as generator
 import neural_eeg_features_inputs as inputs
@@ -52,7 +53,7 @@ CHANGES = {
     "6": "step 6 (burst detector and IBI features)",
 }
 ORDER = list(CHANGES)
-DONE = set()  # the changes made so far; each commit of step 3 and later adds its own
+DONE = {"3c"}  # the changes made so far; each commit of step 3 and later adds its own
 
 
 def needs(feature, case):
@@ -263,8 +264,14 @@ def close(new, expected, what):
 
 @pytest.mark.parametrize("case, feature, level", cases())
 def test_matches_the_reference_package(case, feature, level, neural):
+    check(case, feature, level, neural(case, feature))
+
+
+def check(case, feature, level, out):
+    """One comparison of NEURAL's outputs (out, a generate_all_features call
+    for this feature alone) with the reference values."""
     entry = REFERENCE["results"][case][feature]
-    per_epochs, names, feat_st, median_ch, median_all = neural(case, feature)
+    per_epochs, names, feat_st, median_ch, median_all = out
     columns = column_names(feature, entry)
     # First the complete set of bands: exactly the reference's, no more, no fewer.
     assert names == columns, "NEURAL's columns %s, the reference's bands %s" % (names, columns)
@@ -301,3 +308,55 @@ def test_matches_the_reference_package(case, feature, level, neural):
         assert n_rows == len(rows), "NEURAL has %d epochs, the reference %d" % (n_rows, len(rows))
     else:  # rEEG's own windows, in the rows of the ordinary epochs that start with them
         assert np.isnan(others).all(), "rows between the reference's windows must be NaN"
+
+
+# ---------------------------------------------------------------------------
+# rEEG with the reference package's feature filter (step 4, emulated)
+# ---------------------------------------------------------------------------
+def reference_style_bandpass(x, rate, low, high):
+    """The reference package's feature filter, written out (its
+    _numeric.bandpass): NaN set to 0, a Tukey taper (alpha 0.05) over the
+    whole recording, a zero-phase Butterworth band-pass of design order 21 in
+    second-order sections, NaN restored."""
+    missing = np.isnan(x)
+    if missing.all():
+        return np.full_like(x, np.nan)
+    y = np.where(missing, 0, x) * signal.windows.tukey(len(x), alpha=0.05)
+    y = signal.sosfiltfilt(signal.butter(21, (low, high), btype="bandpass", fs=rate, output="sos"), y)
+    y[missing] = np.nan
+    return y
+
+
+@pytest.mark.parametrize("case", list(inputs.CASES))
+def test_reeg_matches_with_the_reference_filter(case, monkeypatch):
+    """On these inputs, rEEG differs from the reference package only by its
+    filter (step 4; a window that is at least half missing would also need
+    step 5, tests/test_reeg_windows.py): with each rEEG window's band filter replaced by the matching part of the
+    reference-style whole-recording filter (in memory), all 15 rEEG
+    comparisons of each input (5 features x summary, per channel and per
+    epoch) pass, the input with NaN included. Without it, they are expected
+    failures until step 4."""
+    x, rate = inputs.make_input(case)
+    windows = generate_all_features.reeg_windows(len(x), rate, NEURAL_parameters.NEURAL_parameters())
+    filtered = {}
+
+    def emulated(window, Fs, F3db_lowpass, F3db_highpass, order, FILTER_REPLACE_ARTEFACTS="linear_interp"):
+        for c in range(len(inputs.CHANNELS)):
+            for start, stop in windows:
+                if stop - start == len(window) and np.array_equal(x[start:stop, c], window, equal_nan=True):
+                    key = (c, F3db_highpass, F3db_lowpass)
+                    if key not in filtered:
+                        filtered[key] = reference_style_bandpass(x[:, c], rate, F3db_highpass, F3db_lowpass)
+                    return filtered[key][start:stop].copy(), np.argwhere(np.isnan(window))
+        raise AssertionError("not one of the rEEG windows")
+
+    monkeypatch.setattr(utils, "filter_butterworth_withnans", emulated)
+    data = {"eeg_data": pd.DataFrame(x, columns=inputs.CHANNELS), "Fs": rate, "ch_labels": list(inputs.CHANNELS)}
+    features = [f for f in REFERENCE["results"][case] if f.startswith("rEEG")]
+    assert len(features) == 5
+    for feature in features:
+        with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
+            warnings.simplefilter("ignore")
+            out = generate_all_features.generate_all_features(copy.deepcopy(data), feat_set=[feature])
+        for level in LEVELS:
+            check(case, feature, level, out)

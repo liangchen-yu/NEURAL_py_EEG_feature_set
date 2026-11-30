@@ -55,12 +55,12 @@ def gen_rEEG(data, win_overlap, win_length, win_type, fs, APPLY_LOG_LINEAR_SCALE
     # no need to resample (as per [1])
 
     if APPLY_LOG_LINEAR_SCALE:
-        ihigh = [idx for idx, val in enumerate(reeg) if val > 50]
-        if not ihigh:
-            reeg = [
-                (50 * math.log(aa) / math.log(50)) if i in ihigh else aa
-                for i, aa in enumerate(reeg)
-            ]
+        # Ranges above 50 become 50 * log(range) / log(50), as in
+        # neural_eeg_features 0.6.1 (reeg.range_trace). Before, the condition
+        # was inverted ('if not ihigh:', also in the original NEURAL), so
+        # the scaling ran only when no range exceeded 50 and changed nothing.
+        high = reeg > 50
+        reeg[high] = 50 * np.log(reeg[high]) / np.log(50)
 
     return reeg
 
@@ -181,6 +181,10 @@ def main_rEEG(x, Fs, feat_name, params=None):
             raise ValueError("No default parameters found")
 
     freq_bands = params["freq_bands"]
+    # A flat [low, high] pair (the default [1, 20]) is one band; only its first
+    # two values are used, as main_fd and generate_all_features' column names.
+    if len(freq_bands) > 0 and np.ndim(freq_bands) == 1:
+        freq_bands = [freq_bands]
 
     N_freq_bands = len(freq_bands)
     if N_freq_bands == 0:

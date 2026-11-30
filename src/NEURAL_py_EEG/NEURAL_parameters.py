@@ -65,8 +65,10 @@ def check_requested_features(feat_names):
 
 
 # Settings whose value may also be None: main_fd reads a None FD 'method' as
-# 'higuchi'.
-MAY_BE_NONE = {("FD", "method")}
+# 'higuchi'; the rEEG window settings (see below).
+MAY_BE_NONE = {("FD", "method"),
+               # None for both: rEEG on the ordinary epochs (the original NEURAL)
+               ("rEEG", "EPOCH_LENGTH"), ("rEEG", "EPOCH_OVERLAP")}
 # 0/1 switches, which may also be given as True / False.
 SWITCHES = {("REMOVE_ART",), ("rEEG", "APPLY_LOG_LINEAR_SCALE")}
 
@@ -295,8 +297,18 @@ def NEURAL_parameters():
     params['rEEG']['L_window'] = 2  # in seconds
     params['rEEG']['window_type'] = 'rect'  # type of window
     params['rEEG']['overlap'] = 0  # overlap in percentage
-    params['rEEG']['APPLY_LOG_LINEAR_SCALE'] = 0  # use this scale(either 0 or 1)
-    params['rEEG']['freq_bands'] = params['FREQ_BANDS']
+    # use this scale (either 0 or 1): ranges above 50 become 50 * log(range) / log(50)
+    params['rEEG']['APPLY_LOG_LINEAR_SCALE'] = 0
+    # One band, 1-20 Hz, as neural_eeg_features 0.6.1 (reeg_bands 'narrow_wide'; the
+    # original NEURAL used the four common bands, params['FREQ_BANDS']):
+    params['rEEG']['freq_bands'] = [1, 20]
+    # rEEG's own summary windows, as neural_eeg_features 0.6.1 (RangeConfig.summary_seconds
+    # and summary_overlap_percent): 128 s, 50 % overlap, independent of the ordinary
+    # epochs; each window holds whole 2 s range windows (see
+    # generate_all_features.reeg_windows). None for both: rEEG on the ordinary epochs
+    # (EPOCH_LENGTH, EPOCH_OVERLAP), as the original NEURAL.
+    params['rEEG']['EPOCH_LENGTH'] = 128  # seconds
+    params['rEEG']['EPOCH_OVERLAP'] = 50  # percent
 
     '''
     ---------------------------------------------------------------------

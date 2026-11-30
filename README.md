@@ -116,10 +116,10 @@ The top-level `FREQ_BANDS` and `FILTER_REPLACE_ARTEFACTS` are not read by
 `generate_all_features`; they only give the groups their defaults inside
 `NEURAL_parameters()`. Assigning a new value to them (`params['FREQ_BANDS'] = [...]`) therefore
 changes nothing; change a group's own `freq_bands` or `FILTER_REPLACE_ARTEFACTS` instead.
-In `NEURAL_parameters()`, though, the spectral, amplitude, rEEG and connectivity
+In `NEURAL_parameters()`, though, the spectral, amplitude and connectivity
 `freq_bands` are the very list `FREQ_BANDS`, so editing that list in place
-(`params['FREQ_BANDS'][0][1] = 3`) changes those four groups' bands (not FD's band or the
-spectral total band, which are separate lists). `FILTER_REPLACE_ARTEFACTS` is text, which
+(`params['FREQ_BANDS'][0][1] = 3`) changes those three groups' bands (not rEEG's band, FD's
+band or the spectral total band, which are separate lists). `FILTER_REPLACE_ARTEFACTS` is text, which
 cannot be edited in place. There is no warning for either. The preprocessing settings are not
 read by `generate_all_features` either: `preprocessing_EEG` takes `LP_fc`, `REMOVE_ART` and
 `ART_*` from `NEURAL_parameters()`, and nothing reads `Fs_new`, `BI_MONT`, `EEG_DATA_DIR`
@@ -127,17 +127,27 @@ or `EEG_DATA_DIR_CSV` (the sampling rate after preprocessing is the `Fs_new` arg
 `preprocessing_EEG.main_preprocessing`, default 64 Hz; the montage is that of
 `utils.set_bi_montage`).
 
-The defaults are those of the original NEURAL (commit 78c9425). Step 3 of the changes to match
-neural_eeg_features 0.6.1 changes several of them to that package's defaults (16 s epochs with
-75 % overlap, and others; see `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`). These lines
-then restore the original values of the settings it changes (each change in step 3 adds its
-settings here):
+Step 3 of the changes to match neural_eeg_features 0.6.1 changes several defaults of the
+original NEURAL (commit 78c9425) to that package's (see
+`docs/CHANGES_vs_neural_eeg_features_0.6.1.md`). So far: rEEG has one band, 1-20 Hz, and its
+own 128 s windows with 50 % overlap (`params['rEEG']['freq_bands']`, `['EPOCH_LENGTH']` and
+`['EPOCH_OVERLAP']`); each of its values is in the row of `feats_median_ch` and
+`feats_per_epochs` of the ordinary epoch that starts with its window or, if none starts there,
+of the last complete one starting before it, the other rows being NaN; and it needs at least
+one such window (128 s) and one complete ordinary epoch. A row holds one rEEG value: when the
+ordinary epochs are coarser than the rEEG windows, several windows can fall in one row, above
+all that of the last complete ordinary epoch (192 s with one 192 s epoch: the windows at 0 and
+64 s), and `ValueError` names them. rEEG's `EPOCH_LENGTH` must be above 0 s and its
+`EPOCH_OVERLAP` from 0 to 99 %, or both `None`. The other changes are to come (16 s
+epochs with 75 % overlap, and others). These lines restore the original values of the
+settings step 3 changes (each change of step 3 adds its settings here):
 ```
   params = NEURAL_parameters.NEURAL_parameters()
   params['EPOCH_LENGTH'], params['EPOCH_OVERLAP'] = 64, 50
   params['spectral'].update(L_window=2, overlap=50, window_type='hamm')
   params['connectivity'].update(method='bartlett-PSD', L_window=8, overlap=75, window_type='hamm')
-  params['rEEG']['freq_bands'] = [[0.5, 4], [4, 7], [7, 13], [13, 30]]
+  # rEEG: the four common bands, on the ordinary epochs
+  params['rEEG'].update(freq_bands=[[0.5, 4], [4, 7], [7, 13], [13, 30]], EPOCH_LENGTH=None, EPOCH_OVERLAP=None)
 ```
 The tests pass all of the original settings, written out in `tests/neural_outputs.py`
 (`original_settings()`), to compare with the original NEURAL.
@@ -200,7 +210,12 @@ frequency, raises `ValueError`; a band that contains no FFT bin gives NaN. Only 
 epochs are used, as in neural_eeg_features 0.6.1: samples at the end that do not fill
 another epoch are not used, and a recording shorter than one epoch (with the current
 default of 64 s epochs and 50 % overlap, temporary until step 3) raises
-`ValueError` when an epoch-based feature is requested. See
+`ValueError` when an epoch-based feature is requested. The rEEG features have one band,
+1-20 Hz, and use their own 128 s windows with 50 % overlap, as in neural_eeg_features
+0.6.1, so they need at least 128 s; their values are in the rows of the ordinary epochs
+starting with their windows or, if none starts there, of the last complete one starting
+before; if two rEEG windows fall in one row (ordinary epochs too coarse for the rEEG
+windows), `ValueError` says which. See
 [docs/CHANGES_vs_neural_eeg_features_0.6.1.md](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
 The NEURAL paper specifies Pearson correlation for `connectivity_corr` ([arXiv:1704.05694](https://arxiv.org/abs/1704.05694), Table B.3).
@@ -359,7 +374,12 @@ No default parameter was changed. Results differ from the original only:
   current default of 64 s / 50 % epochs, temporary until step 3) raises
   `ValueError` for epoch-based features. In the 300 s test recordings the summaries of 18 of
   19 features change, by up to 42.9 %, because they have only 9 epochs; with the same
-  generator the largest change is 3.9 % at 30 min and 2.1 % at 60 min;
+  generator the largest change is 3.9 % at 30 min and 2.1 % at 60 min. Step 3 then changes
+  default settings to the reference package's, so far for rEEG (one 1-20 Hz band, its own
+  128 s windows with 50 % overlap; the rEEG features need at least 128 s); with the original
+  settings passed as `params` (see "All default parameters" above) the results are those
+  above, as the tests check. rEEG's log-linear scaling (`APPLY_LOG_LINEAR_SCALE`, off by
+  default) now works: it never changed a value before;
 - at the rates changed by the downsampling fix, and for recordings that are not a whole number
   of seconds at non-integer rate ratios (e.g. 200 or 250 Hz; now resampled by the ratio of the
   two rates, as in MATLAB, exact for whole-number rates);

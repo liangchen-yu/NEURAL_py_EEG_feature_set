@@ -118,7 +118,10 @@ def test_short_recording_raises_before_any_work(monkeypatch):
 @pytest.mark.parametrize("feature", ["spectral_power", "spectral_edge_frequency", "FD", "amplitude_env_mean",
                                      "rEEG_median", "connectivity_BSI", "connectivity_corr"])
 def test_every_epoch_based_feature_needs_one_epoch(feature):
-    with pytest.raises(ValueError, match="shorter than one analysis epoch"):
+    """rEEG needs one of its own (128 s) windows first, and says so
+    (tests/test_reeg_windows.py)."""
+    message = "shorter than one rEEG window" if feature.startswith("rEEG") else "shorter than one analysis epoch"
+    with pytest.raises(ValueError, match=message):
         run(64 * 64 - 1, 64, [feature])
 
 
