@@ -53,7 +53,7 @@ CHANGES = {
     "6": "step 6 (burst detector and IBI features)",
 }
 ORDER = list(CHANGES)
-DONE = {"3c"}  # the changes made so far; each commit of step 3 and later adds its own
+DONE = {"3c", "3d"}  # the changes made so far; each commit of step 3 and later adds its own
 
 
 def needs(feature, case):
@@ -98,10 +98,13 @@ KNOWN_FAILURES = {
 def known_failure(case, feature, error):
     """KnownExtractorFailure if error is exactly the known failure of
     (case, feature): NaN samples removed separately from the two channels of a
-    pair leave them different numbers of windows (7 and 8), which
-    gen_cross_spectrum cannot multiply; reported by main_connectivity as
-    "Feature function not found". The reference package excludes a pair with
-    NaN from that epoch (step 5)."""
+    pair leave them different numbers of windows, which gen_cross_spectrum
+    cannot multiply (7 and 8 with 64 s epochs); reported by main_connectivity
+    as "Feature function not found". With 3d's 16 s epochs the numbers are 1
+    and 2, which numpy broadcasts: the values are then wrong instead (an
+    AssertionError here), and the error can come back with other windows
+    (3f). The reference package excludes a pair with NaN from that epoch
+    (step 5)."""
     known = KNOWN_FAILURES.get((case, feature))
     if known is None:
         return None

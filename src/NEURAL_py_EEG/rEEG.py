@@ -30,8 +30,9 @@ def gen_rEEG(data, win_overlap, win_length, win_type, fs, APPLY_LOG_LINEAR_SCALE
 
     >gen_rEEG()
 
-    Note important to load and use parameters correctly, win_length is 64 seconds for the other features but the
-    win_length for this refers to 2 seconds by default
+    Note important to load and use parameters correctly: win_length and win_overlap are those of the range windows
+    (params['rEEG']['L_window'] and ['overlap'], 2 s and 0 % by default), not of the epoch or rEEG window that data
+    holds (params['EPOCH_LENGTH'], 16 s by default, or params['rEEG']['EPOCH_LENGTH'], 128 s)
 
     """
     L_hop, L_epoch, win_epoch = utils.gen_epoch_window(
@@ -179,6 +180,9 @@ def main_rEEG(x, Fs, feat_name, params=None):
             params = params["rEEG"]
         else:
             raise ValueError("No default parameters found")
+
+    # Before any window arithmetic (gen_rEEG's).
+    NEURAL_parameters.check_window_overlap(params["overlap"], "params['rEEG']['overlap']")
 
     freq_bands = params["freq_bands"]
     # A flat [low, high] pair (the default [1, 20]) is one band; only its first

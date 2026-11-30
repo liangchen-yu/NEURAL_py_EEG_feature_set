@@ -89,8 +89,9 @@ All default parameters are set in the function `NEURAL_parameters()` in the file
   feats_per_epochs, feat_pd_names, feat_st, feats_median_ch, feats_median_all = generate_all_features.generate_all_features(data_st, feat_set=feature_set, params=params)
 ```
 `params` is not changed by the call; a missing, unknown or mistyped setting raises
-`ValueError` naming it. The defaults are those of the original NEURAL (commit 78c9425) until
-step 3 of the changes to match neural_eeg_features 0.6.1; the repository's README shows how to
+`ValueError` naming it. The defaults are those of the original NEURAL (commit 78c9425), except
+those changed so far in step 3 of the changes to match neural_eeg_features 0.6.1 (16 s epochs
+with 75 % overlap, and rEEG); the repository's README shows how to
 restore the original settings, and what `generate_all_features` reads from `params`.
 
 
@@ -144,8 +145,8 @@ because they share an edge that lies exactly on a bin). A band that a
 feature uses whose upper edge is not above its lower edge, or not below the Nyquist
 frequency, raises `ValueError`; a band that contains no FFT bin gives NaN. Only complete
 epochs are used, as in neural_eeg_features 0.6.1: samples at the end that do not fill
-another epoch are not used, and a recording shorter than one epoch (with the current
-default of 64 s epochs and 50 % overlap, temporary until step 3) raises
+another epoch are not used, and a recording shorter than one epoch (16 s by default, with
+75 % overlap, also as in neural_eeg_features 0.6.1) raises
 `ValueError` when an epoch-based feature is requested. The rEEG features have one band,
 1-20 Hz, and use their own 128 s windows with 50 % overlap, as in neural_eeg_features
 0.6.1, so they need at least 128 s; their values are in the rows of the ordinary epochs

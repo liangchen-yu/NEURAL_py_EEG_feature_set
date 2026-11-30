@@ -16,8 +16,10 @@ edge cases (see the `connectivity_features` entry); the tests in `tests/` check 
 neural_eeg_features 0.6.1, seven features were removed, `amplitude_skew` and
 `amplitude_kurtosis` are now bias-corrected, frequency bands select their FFT bins
 independently, and only complete epochs are used, which changes the epoch-based features of
-recordings that do not end on an epoch boundary (see "Changes to match neural_eeg_features
-0.6.1").
+recordings that do not end on an epoch boundary; and default settings are changed to the
+reference package's, so far for rEEG and the epochs (16 s with 75 % overlap), which changes
+the default values of all these features (see "Changes to match neural_eeg_features 0.6.1").
+With the original settings passed as `params`, the results are those described above.
 
 ### Changes to match neural_eeg_features 0.6.1
 The reference package neural_eeg_features 0.6.1 revises the NEURAL feature set. Its changes are
@@ -148,14 +150,13 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   reached or exceeded 50 %). The hop, the 50 % NaN rule,
   the windows within an epoch and the unused copy `preprocessing_EEG.overlap_epochs` are
   unchanged.
-  - A recording shorter than one epoch (64 s with the current settings) raises `ValueError`
+  - A recording shorter than one epoch (64 s with the settings of that commit) raises `ValueError`
     naming both lengths when an epoch-based feature (spectral, amplitude, FD, rEEG,
     connectivity) is requested, before any feature is computed, e.g. `Recording is shorter
     than one analysis epoch: 4032 samples (63 s at 64 Hz); an epoch is 4096 samples
     (EPOCH_LENGTH = 64 s)`. IBI-only requests and an empty feature list still return
     (`feats_median_ch` with 0 rows). Before: values from one padded epoch if more than half of
-    it was data, otherwise NaN. The 64 s minimum is temporary: step 3 adopts the reference
-    package's default settings (16 s epochs with 75 % overlap).
+    it was data, otherwise NaN. (The minimum is 16 s since 3d, see below.)
   - In the test data the complete epochs are bit-identical and only the padded final epoch is
     dropped (300 s recordings: 9 to 8 epochs; 120 s edge-case inputs: 3 to 2). The summaries of
     18 of the 19 non-IBI features change (`spectral_edge_frequency` did not change there): up
@@ -245,7 +246,7 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   - In `feats_median_ch` and `feats_per_epochs` (one row per ordinary epoch), each window's
     value is in the row of the ordinary epoch starting with it, else of the last complete one
     starting before it (non-integer rates); the other rows of the rEEG columns are NaN (300 s
-    at 64 Hz: rows 0, 2 and 4 of 8). Windows sharing a row (ordinary epochs too coarse for the
+    at 64 Hz: rows 0, 2 and 4 of 8; since 3d 0, 16 and 32 of 72). Windows sharing a row (ordinary epochs too coarse for the
     rEEG windows) raise `ValueError` naming the windows, the row and both pairs of settings.
     rEEG's `EPOCH_LENGTH` must be above 0 s and its `EPOCH_OVERLAP` from 0 to 99 % (as in the
     reference package), or both `None`; otherwise `ValueError` names the key.
@@ -264,6 +265,35 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     Other inputs can also need step 5: a window at least half missing gives NaN here, a value
     in the reference package.
     New: `tests/test_reeg_windows.py`.
+- **Ordinary epochs of 16 s with 75 % overlap, as the reference package** (3d): **every default
+  value computed on the ordinary epochs changes** (spectral, amplitude, FD, connectivity; rEEG
+  and IBI values do not).
+  - `params['EPOCH_LENGTH'] = 16`, `['EPOCH_OVERLAP'] = 75` (before: 64 and 50). One row every
+    4 s: 300 s has 72 rows (was 8), 60 min 897 (was 111). rEEG values are in rows 0, 16 and 32 of
+    the 72. Minimum recording 16 s without rEEG features, 128 s with them (and for a default
+    call). The original epochs: `params['EPOCH_LENGTH'], params['EPOCH_OVERLAP'] = 64, 50`; all
+    stored outputs at the original settings are identical to before.
+  - Unusable settings raise `ValueError` naming the setting, before any window arithmetic, with
+    the reference package's limits: `EPOCH_LENGTH` finite, above 0 s and at least two samples;
+    `EPOCH_OVERLAP` from 0 to 99 % (both for every request; new
+    `generate_all_features.check_epoch_settings`); `params['rEEG']['overlap']`, of the 2 s range
+    windows, from 0 to 99 % (when an rEEG feature is requested). **Behaviour change for such
+    values only**: a negative overlap (e.g. -50 %, epochs with gaps between them), one above 99 %
+    and below 100 %, and one-sample epochs were accepted; others failed with `ZeroDivisionError`,
+    `OverflowError` or an unrelated message.
+  - `spectral_power` and `spectral_relative_power` now match the reference fixtures on both
+    inputs without NaN, at all three levels (12 comparisons that were expected failures).
+  - Across two timing runs on 8 channels at 64 Hz, the 19 non-IBI features took 3.8–4.2 times
+    as long as at the original settings for 300 s of data, and 3.6–4.6 times as long for 60 min.
+  - Interim, until the connectivity windows (3f) and the missing-data rules (step 5) follow:
+    at 64 Hz the coherence threshold is 0.95. Missing samples can give zero coherence or unequal
+    window counts. At 63.93 Hz even clean epochs can give zero coherence in every band.
+    Connectivity can fail when a gap fills an epoch in one channel or when staggered gaps
+    leave a pair with no shared samples.
+    `tests/test_params.py` records both; details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`,
+    section 8.
+  - New: `tests/test_epoch_settings.py`. `tests/test_complete_epochs.py` and
+    `tests/test_epoch_count.py` check the epoch rules at the default and the original settings.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

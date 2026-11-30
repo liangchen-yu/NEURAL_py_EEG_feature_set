@@ -145,21 +145,40 @@ def test_generate_all_features_uses_these_windows_in_these_rows(rate, n, monkeyp
     np.testing.assert_array_equal(median_ch.to_numpy()[:, 0], values)
 
 
-def test_rows_at_0_percent_overlap_use_the_last_earlier_epoch(monkeypatch):
-    """300 s at 64 Hz without overlap: windows at 0, 128 and 256 s; no ordinary
-    (64 s) epoch starts at 256 s or later, so the last one (224 s) holds it."""
-    params = NEURAL_parameters.NEURAL_parameters()
-    params["rEEG"]["EPOCH_OVERLAP"] = 0
-    with recorded_windows(monkeypatch):
-        values = np.asarray(run(19200, 64, ["rEEG_median"], params)[0], dtype=float)[0, :, 0]
-    assert np.flatnonzero(~np.isnan(values)).tolist() == [0, 4, 7]
-
-
 def settings(epochs=(64, 50), reeg=(128, 50)):
     params = NEURAL_parameters.NEURAL_parameters()
     params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"] = epochs
     params["rEEG"]["EPOCH_LENGTH"], params["rEEG"]["EPOCH_OVERLAP"] = reeg
     return params
+
+
+@pytest.mark.parametrize("rate, seconds, epochs, reeg, rows, n_rows", [
+    (64, 300, (16, 75), (128, 50), [0, 16, 32], 72),  # the defaults
+    (256, 300, (16, 75), (128, 50), [0, 16, 32], 72),
+    (63.93, 300, (16, 75), (128, 50), [0, 15, 31], 71),  # starts 0, 4064, 8128; an epoch every 256 samples
+    (64, 300, (64, 50), (128, 50), [0, 2, 4], 8),  # the original NEURAL's ordinary epochs
+    (63.93, 300, (64, 50), (128, 50), [0, 1, 3], 8),
+    # without overlap the rEEG windows start at 0, 128 and 256 s; no ordinary 64 s
+    # epoch starts at 256 s or later, so the last one (224 s) holds the third
+    (64, 300, (16, 75), (128, 0), [0, 32, 64], 72),
+    (64, 300, (64, 50), (128, 0), [0, 4, 7], 8),
+    (64, 300, (16, 75), (None, None), list(range(72)), 72),  # rEEG on the ordinary epochs
+    (64, 300, (64, 50), (None, None), list(range(8)), 8),
+])
+def test_rows_of_the_rEEG_values(rate, seconds, epochs, reeg, rows, n_rows, monkeypatch):
+    """The row of the ordinary epoch with the same start, else of the last
+    one starting before it."""
+    with recorded_windows(monkeypatch):
+        values = np.asarray(run(int(seconds * rate), rate, ["rEEG_median"], settings(epochs, reeg))[0], dtype=float)
+    assert values.shape == (1, n_rows, 1)
+    assert np.flatnonzero(~np.isnan(values[0, :, 0])).tolist() == rows
+
+
+def test_default_rows_without_passing_settings(monkeypatch):
+    """The first case above, with the settings not passed."""
+    with recorded_windows(monkeypatch):
+        values = np.asarray(run(19200, 64, ["rEEG_median"])[0], dtype=float)
+    assert values.shape == (1, 72, 1) and np.flatnonzero(~np.isnan(values[0, :, 0])).tolist() == [0, 16, 32]
 
 
 # (seconds at 64 Hz, ordinary epochs, rEEG windows, the collision, the grid)
@@ -248,6 +267,24 @@ def test_both_rEEG_window_settings_or_neither(length, overlap):
     params["rEEG"]["EPOCH_LENGTH"], params["rEEG"]["EPOCH_OVERLAP"] = length, overlap
     with pytest.raises(ValueError, match="must both be numbers .* or both None"):
         run(19200, 64, ["rEEG_median"], params)
+
+
+@pytest.mark.parametrize("feat_set, seconds, message, rows, columns", [
+    (["spectral_power"], 16, "shorter than one analysis epoch", 1, 4),
+    (["amplitude_env_mean", "FD", "connectivity_BSI"], 16, "shorter than one analysis epoch", 1, 9),
+    (["rEEG_median"], 128, "shorter than one rEEG window", None, 1),
+    (["spectral_power", "rEEG_median"], 128, "shorter than one rEEG window", None, 5),
+    (None, 128, "shorter than one rEEG window", None, 59),
+], ids=["spectral", "amplitude, FD, connectivity", "rEEG", "spectral and rEEG", "all features"])
+@pytest.mark.parametrize("rate, rows_of_128_s", [(64, 29), (63.93, 28)])  # (8183 - 1022) // 256 + 1 = 28
+def test_minimum_recording_length_at_the_defaults(rate, rows_of_128_s, feat_set, seconds, message, rows, columns):
+    """16 s without rEEG features, 128 s with them (and so for a default
+    call): floor(seconds * rate) samples work, one sample less raises."""
+    n = int(seconds * rate)
+    with pytest.raises(ValueError, match=message):
+        run(n - 1, rate, feat_set)
+    per_epochs, names, feat_st, median_ch, median_all = run(n, rate, feat_set)
+    assert median_ch.shape == (rows or rows_of_128_s, columns) and len(names) == columns
 
 
 def test_short_recordings():

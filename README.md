@@ -129,17 +129,39 @@ or `EEG_DATA_DIR_CSV` (the sampling rate after preprocessing is the `Fs_new` arg
 
 Step 3 of the changes to match neural_eeg_features 0.6.1 changes several defaults of the
 original NEURAL (commit 78c9425) to that package's (see
-`docs/CHANGES_vs_neural_eeg_features_0.6.1.md`). So far: rEEG has one band, 1-20 Hz, and its
-own 128 s windows with 50 % overlap (`params['rEEG']['freq_bands']`, `['EPOCH_LENGTH']` and
+`docs/CHANGES_vs_neural_eeg_features_0.6.1.md`). So far: the ordinary epochs are 16 s with
+75 % overlap, one every 4 s (`params['EPOCH_LENGTH']` and `['EPOCH_OVERLAP']`; before: 64 s
+with 50 %), so features other than rEEG and IBI need at least 16 s; and rEEG has one band,
+1-20 Hz, and its own 128 s windows with 50 % overlap (`params['rEEG']['freq_bands']`, `['EPOCH_LENGTH']` and
 `['EPOCH_OVERLAP']`); each of its values is in the row of `feats_median_ch` and
 `feats_per_epochs` of the ordinary epoch that starts with its window or, if none starts there,
 of the last complete one starting before it, the other rows being NaN; and it needs at least
 one such window (128 s) and one complete ordinary epoch. A row holds one rEEG value: when the
 ordinary epochs are coarser than the rEEG windows, several windows can fall in one row, above
 all that of the last complete ordinary epoch (192 s with one 192 s epoch: the windows at 0 and
-64 s), and `ValueError` names them. rEEG's `EPOCH_LENGTH` must be above 0 s and its
-`EPOCH_OVERLAP` from 0 to 99 %, or both `None`. The other changes are to come (16 s
-epochs with 75 % overlap, and others). These lines restore the original values of the
+64 s), and `ValueError` names them. `EPOCH_LENGTH` must be above 0 s and at least two samples,
+and `EPOCH_OVERLAP` from 0 to 99 %; rEEG's `EPOCH_LENGTH` must be above 0 s and its
+`EPOCH_OVERLAP` from 0 to 99 %, or both `None`, and its `overlap` (of the 2 s range windows)
+from 0 to 99 %; otherwise `ValueError` names the setting (rEEG's are checked when an rEEG
+feature is requested, the others always). The other changes are to come (the spectral and
+connectivity windows).
+
+Two effects of the 16 s epochs are temporary. Until the connectivity windows change in step 3f,
+the default `connectivity_coh_mean` is unreliable. At 64 Hz its threshold counts just two 8 s
+Bartlett windows. At 63.93 Hz it counts only one, even on clean data. All four bands were zero
+in every row of a clean 300 s recording. Until the missing-data rules change in step 5, a gap
+that fills an epoch in one channel can make a default call fail. Staggered gaps can also cause
+a failure. At 64 Hz, gaps at 40–48 s and 48–56 s in opposite channels of a pair left each
+channel with data but no shared samples in the epoch starting at 40 s. With two other channels
+clean, the epoch passed the missing-data check and `connectivity_corr` failed in `hilbert`.
+The same call succeeded at 64 s / 50 % overlap. Artefact removal marks the same samples in
+every retained channel, so it does not create these staggered gaps.
+
+Across two timing runs on eight channels at 64 Hz, the 19 non-IBI features took 3.8–4.2 times
+as long as at the original settings for 300 s of data, and 3.6–4.6 times as long for 60 min.
+The paired timings are in section 8 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
+
+These lines restore the original values of the
 settings step 3 changes (each change of step 3 adds its settings here):
 ```
   params = NEURAL_parameters.NEURAL_parameters()
@@ -208,8 +230,8 @@ because they share an edge that lies exactly on a bin). A band that a
 feature uses whose upper edge is not above its lower edge, or not below the Nyquist
 frequency, raises `ValueError`; a band that contains no FFT bin gives NaN. Only complete
 epochs are used, as in neural_eeg_features 0.6.1: samples at the end that do not fill
-another epoch are not used, and a recording shorter than one epoch (with the current
-default of 64 s epochs and 50 % overlap, temporary until step 3) raises
+another epoch are not used, and a recording shorter than one epoch (16 s by default, with
+75 % overlap, also as in neural_eeg_features 0.6.1) raises
 `ValueError` when an epoch-based feature is requested. The rEEG features have one band,
 1-20 Hz, and use their own 128 s windows with 50 % overlap, as in neural_eeg_features
 0.6.1, so they need at least 128 s; their values are in the rows of the ordinary epochs
@@ -370,13 +392,14 @@ No default parameter was changed. Results differ from the original only:
   or not below Nyquist now raises `ValueError`, and a band with no FFT bin gives NaN, as in
   neural_eeg_features 0.6.1. Finally, only complete epochs are used: a recording that does not
   end on an epoch boundary no longer gets a final NaN-padded epoch (in the 300 s test
-  recordings 8 instead of 9 epochs), and a recording shorter than one epoch (64 s with the
-  current default of 64 s / 50 % epochs, temporary until step 3) raises
-  `ValueError` for epoch-based features. In the 300 s test recordings the summaries of 18 of
+  recordings 8 instead of 9 of the original's 64 s epochs), and a recording shorter than one
+  epoch raises `ValueError` for epoch-based features. In the 300 s test recordings the summaries of 18 of
   19 features change, by up to 42.9 %, because they have only 9 epochs; with the same
   generator the largest change is 3.9 % at 30 min and 2.1 % at 60 min. Step 3 then changes
   default settings to the reference package's, so far for rEEG (one 1-20 Hz band, its own
-  128 s windows with 50 % overlap; the rEEG features need at least 128 s); with the original
+  128 s windows with 50 % overlap; the rEEG features need at least 128 s) and the epochs (16 s
+  with 75 % overlap instead of 64 s with 50 %; the features other than rEEG and IBI need at
+  least 16 s), and epoch lengths and overlaps that cannot be used raise `ValueError`; with the original
   settings passed as `params` (see "All default parameters" above) the results are those
   above, as the tests check. rEEG's log-linear scaling (`APPLY_LOG_LINEAR_SCALE`, off by
   default) now works: it never changed a value before;

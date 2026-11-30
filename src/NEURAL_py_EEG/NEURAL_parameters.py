@@ -82,7 +82,9 @@ def check_parameters(params):
     True or False, except for the 0/1 switches in SWITCHES). The settings in
     MAY_BE_NONE may also be None. The message names every problem, e.g.
     "params['spectral']['L_window'] is missing". The values themselves (e.g.
-    the name of a window type) are checked by the functions that use them.
+    the name of a window type, or an overlap of 150 %) are checked, if at all,
+    by the functions that use them (the ordinary epochs and rEEG's windows:
+    generate_all_features.check_epoch_settings and check_reeg_window_settings).
 
     generate_all_features calls this on the params it is given, so a mistyped
     or missing setting is reported before any feature is computed instead of
@@ -93,6 +95,26 @@ def check_parameters(params):
     if problems:
         raise ValueError("params does not match the structure of NEURAL_parameters(): "
                          + "; ".join(problems))
+
+
+# The accepted range of a window length and of an overlap: those of
+# neural_eeg_features 0.6.1 (config._window, which every one of its windows is
+# checked with: _number(seconds, "window_seconds", 0), a finite number above 0,
+# and _number(overlap, "overlap_percent", 0, 99, closed=True), from 0 to 99).
+# Used by generate_all_features.check_epoch_settings and
+# check_reeg_window_settings, and by rEEG.main_rEEG.
+def check_window_length(value, name):
+    """Raise ValueError naming the setting unless value is a finite number of
+    seconds above 0. NaN fails the comparison."""
+    if _kind(value) != "a number" or not 0 < value < np.inf:
+        raise ValueError("%s must be a finite number of seconds above 0; got %r" % (name, value))
+
+
+def check_window_overlap(value, name):
+    """Raise ValueError naming the setting unless value is a number from 0 to
+    99 (percent). NaN fails the comparison."""
+    if _kind(value) != "a number" or not 0 <= value <= 99:
+        raise ValueError("%s must be from 0 to 99 percent; got %r" % (name, value))
 
 
 def _setting_name(keys):
@@ -355,8 +377,11 @@ def NEURAL_parameters():
     ---------------------------------------------------------------------
     '''
 
-    params['EPOCH_LENGTH'] = 64  # seconds
-    params['EPOCH_OVERLAP'] = 50  # percent
+    # The ordinary epochs, as neural_eeg_features 0.6.1 (FeatureConfig.epoch_seconds and
+    # overlap_percent): 16 s with 75 % overlap, one every 4 s. The original NEURAL: 64 s
+    # with 50 % overlap. Accepted values: generate_all_features.check_epoch_settings.
+    params['EPOCH_LENGTH'] = 16  # seconds
+    params['EPOCH_OVERLAP'] = 75  # percent
 
     params['EPOCH_IGNORE_PRC_NANS'] = 50  # if epoch has â‰¥ EPOCH_IGNORE_PRC_NANS (percent) then ignore
 

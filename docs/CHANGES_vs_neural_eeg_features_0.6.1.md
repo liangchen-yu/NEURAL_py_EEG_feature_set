@@ -14,6 +14,7 @@ the reference package's `docs/definitions.md`.
 | 5 | Settings can be passed to `generate_all_features` (`params`), and the tests pass the original NEURAL's settings explicitly; prepares the adoption of the reference package's default settings. No output change | `generate_all_features` took no settings: it and every feature function it called made their own `NEURAL_parameters()`, so other settings needed an edited `NEURAL_parameters.py` (or a replaced function). The tests used the defaults, which equal the original's settings | `generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None, params=None)`: `None` as before; otherwise `params` is checked (`NEURAL_parameters.check_parameters`: the structure of `NEURAL_parameters()`, `ValueError` naming each problem, before anything is computed), copied and never changed, and every feature call gets its own copy of its group's settings. `size_feature` also takes `params`. Not read from `params` (as before, not read by `generate_all_features`): the preprocessing settings, and the top-level `FREQ_BANDS` and `FILTER_REPLACE_ARTEFACTS` (each group has its own). Column names: a single band `[[low, high]]` now works (it failed with `IndexError`), distinct bands get distinct names (fractional edges were cut to integers, so `[0.5, 4.1]` and `[0.5, 4.9]` shared one name and value), the same band twice raises `ValueError`, and a given `feat_set` decides the columns (a feature missing from `FEATURE_SET_ALL` failed), while a name that is not one of the 23 supported features raises `ValueError` after the input is loaded and its channels screened, before any feature is computed (`check_requested_features`); every default column name is unchanged, and all three faults also occur on the previous code with an edited `NEURAL_parameters()` (section 5). `tests/neural_outputs.py` writes out the original's settings (`original_settings()`), which the regression tests, the edge cases, the sensitivity experiment and the unit tests with recorded values pass explicitly | The reference package's configuration is explicit too (`FeatureConfig`, passed as `config` to `extract_features`); the regression tests must keep checking the original's settings once the defaults are the reference package's (step 3, settings) | (a) Exact comparison with commit c205097 on every stored case (52, incl. the default call with IBI): every output of all 48 `generate_all_features` calls (336,614 numbers, 2,451 other values), the helpers' results, the printed text (31,495 characters) and the 130 warnings are identical with `params=None` and with the original settings passed; only the line numbers of 16 warnings raised in `generate_all_features.py` moved (+51 lines: the new docstrings and helpers). (b) `original_settings()` equals the original's `NEURAL_parameters()` (its `FEATURE_SET_ALL` less the 7 removed names), in its own environment and in the 2020 environment. (c) `make_reference.py`, unchanged, run with the original through the changed test helpers: all five reference files byte-identical to the committed ones. New `tests/test_params.py` (114 tests, one a strict expected failure): each setting read by `generate_all_features` and the five feature groups reaches its feature (values equal to the feature function's with the same settings, and different from the defaults); `params` unchanged by a call; calls with different settings independent; bad `params` raise `ValueError` naming the setting; the 74 default column names, one-band lists and arrays, fractional and repeated bands, `feat_set` against `FEATURE_SET_ALL`, and unknown feature names |
 | 6 | Fixtures from the reference package at its default settings, and tests comparing this NEURAL at its defaults with them. No output change | No comparison with the reference package in the tests (only one-off comparisons, reported here) | `tests/data/reference_neural_eeg_features_0.6.1.json` (963,387 bytes): the reference package's summary, per-channel and per-epoch values at its defaults, `FeatureConfig()`, for three synthetic inputs (64 Hz 300 s; 256 Hz 128 s, no IBI; 64 Hz 192 s with NaN runs), with their provenance. Made once by `tests/make_reference_neural_eeg_features.py` in the reference package's environment; the tests need only the file. `tests/test_neural_eeg_features_defaults.py` compares each feature per input and level (summary, per channel, per epoch by start time) within the regression tolerance; each comparison that cannot pass yet is a strict expected failure naming the change that will make it pass | Step 3 adopts the reference package's defaults, and steps 4-6 its filters, missing-data rules and burst detector; the fixtures check each of these changes against the reference package itself, in CI, without it | The generator stops unless the imported package is 0.6.1 with 15 pinned module files (SHA-256); run twice, it wrote byte-identical files, and left the reference package's folder unchanged. Now: 7 tests pass (provenance, inputs rebuilt bit for bit, NEURAL's channel pairs, the stored settings are the reference defaults); all 170 comparisons are expected failures. Checked that the comparisons can pass: with 16 s / 75 % epochs set in memory (what 3d changes), `spectral_power` and `spectral_relative_power` agree at all three levels on both inputs without NaN, and every other comparison still fails for its stated reason (section 6) |
 | 7 | rEEG at the reference package's defaults: one 1-20 Hz band, its own 128 s / 50 % summary windows, values placed by start time, a 128 s minimum; log-linear scaling fixed. **Default rEEG values change** | rEEG on the ordinary epochs (64 s / 50 %), four bands (20 columns), no minimum beyond one epoch; `APPLY_LOG_LINEAR_SCALE` never changed a value (inverted condition, also in the original) | `params['rEEG']['freq_bands'] = [1, 20]`; new `params['rEEG']['EPOCH_LENGTH'] = 128`, `['EPOCH_OVERLAP'] = 50` (both None: the ordinary epochs, the original behaviour); windows as the reference package's (`reeg_windows`); each window's value in the row of the ordinary epoch starting with it, else of the last one before it, other rows NaN, `ValueError` if windows share a row (`reeg_window_rows`); `ValueError` for a length not above 0 s or an overlap outside 0-99 % (`check_reeg_window_settings`), and below one rEEG window when an rEEG feature is requested, before any feature is computed; log-linear scaling `50 * log(range) / log(50)` above 50. Default call: 59 columns (was 74) | "Processing defaults" (rEEG band: single `narrow_wide` 1-20 Hz; rEEG summaries: independent 128 s windows, 50 % overlap); "Missing data and recording boundaries" (overlapping rEEG summaries require one complete summary window, else `ValueError`); `reeg.py` 80-109 and 36-38; `config.py` 141-143, 228; `extraction.py` 169-174 | (a) With the original settings passed, every stored case identical to commit 8dedbb0 (52 cases, all outputs, columns, printed text; the same warning statements, at shifted line numbers). (b) Windows equal to the reference package's on 28 lengths at 64, 256 and 63.93 Hz (127.99 s, 128 s and one sample less, + one step - 1, + one step, 300 s, 300.5 s, 1000 s, 3600 s): starts, lengths, counts, minimum length; and 8 cases at 0 % overlap. (c) With the reference's whole-recording filter emulated, all 15 rEEG comparisons of each input pass; without it they are expected failures needing step 4 (on these inputs; section 7). (d) Log-linear traces bit-identical to the reference's on 6 arrays below, at and above 50, mixed, with a NaN window. New `tests/test_reeg_windows.py` (74 tests) |
+| 8 | Ordinary epochs at the reference package's defaults: 16 s with 75 % overlap; their settings, and the overlap of rEEG's range windows, are checked. **Every default value computed on the ordinary epochs changes** | `params['EPOCH_LENGTH'] = 64` s, `['EPOCH_OVERLAP'] = 50` %: one row every 32 s (300 s: 8 rows; 60 min: 111), minimum recording 64 s (128 s with rEEG). Unusable lengths and overlaps failed with `ZeroDivisionError`, `OverflowError` or an unrelated message, or were accepted (an overlap of -50 % left gaps between the epochs) | `16` s and `75` %: one row every 4 s (300 s: 72 rows; 60 min: 897), minimum recording 16 s (128 s with rEEG and for a default call, as before); rEEG values in rows 0, 16, 32 of 72 (were 0, 2, 4 of 8), their values unchanged. `EPOCH_LENGTH` must be finite, above 0 s and at least two samples, `EPOCH_OVERLAP` from 0 to 99 % (`check_epoch_settings`, every request), and `params['rEEG']['overlap']` from 0 to 99 % when an rEEG feature is requested; else `ValueError` naming the setting, before any window arithmetic. Runtime relative to the original settings was 3.8–4.2× for 300 s and 3.6–4.6× for 60 min (section 8). Until 3f, `connectivity_coh_mean` is not usable at the defaults (section 8) | "Processing defaults" (ordinary epochs: 16 s, 75 % overlap); `config.py` 223-224; accepted values: `config.py` 65-89 and 246, `extraction.py` 203-206 | (a) With the original settings passed, every stored case identical to commit cf7d939 (52 cases, 48 calls, 336,614 numbers). (b) Epochs (starts, lengths, counts) equal to the reference package's `_epochs` on 54 recording lengths at 64, 100, 256, 63.93, 64.1 and 127.99 Hz (7,405 epochs), and both raise on 18 shorter ones. (c) `spectral_power` and `spectral_relative_power` now match the reference fixtures on both inputs without NaN, at all three levels (12 comparisons). (d) With the reference package set to NEURAL's 2 s Hamming windows, all 6 spectral features agree with it (at most 3e-15 relative at 64 and 256 Hz). (e) Accepted and rejected values equal to the reference's. New `tests/test_epoch_settings.py` (137 tests) |
 
 ## 1. Removal of 7 features
 
@@ -98,9 +99,10 @@ absolute value (of the signed skewness, after summation) and the Pearson
 convention are unchanged. Both functions now return a Python `float`. The
 filters and the other amplitude features are unchanged.
 
-**Size of the change.** With the default settings every epoch has 4096
-samples, unless NaN samples (artefacts) were removed. The skewness factor is
-then 1.000366, and the kurtosis change depends on the data. In the test data
+**Size of the change.** With the settings of that commit (64 s epochs at
+64 Hz) every epoch has 4096 samples, unless NaN samples (artefacts) were
+removed. The skewness factor is then 1.000366 (1.001468 for the 1024 samples
+of the 16 s epochs since section 8), and the kurtosis change depends on the data. In the test data
 (the synthetic test recordings) every value rose slightly, per channel and
 epoch: skewness +0.037 % to +0.057 %, kurtosis +0.039 % to +0.159 %. The
 summary per band (median over channels and epochs) rose by 0.037-0.048 %
@@ -188,7 +190,8 @@ shared edges were meant to lie on bins, the rules still differed in 2,811 of
 settings of the test data) the condition holds for every
 spectrum whose length is set by a window: 2 bins per Hz for the spectral
 features (2 s window), 8 for connectivity (8 s window), and 64 for the
-periodogram of a full 64 s epoch, at 64 Hz. The periodogram of
+periodogram of a full 64 s epoch, at 64 Hz (16 for the 16 s epochs since
+section 8). The periodogram of
 `spectral_power` is computed on the epoch's samples after NaN removal, so its
 length, and with it the bins per Hz, changes when an epoch contains NaN; band
 edges can then fall between bins. Example at 64 Hz: 4000 samples (62.5 bins
@@ -312,7 +315,8 @@ it exactly; on the 8 complete epochs, the 256 per-channel values agree to
   filters, not FFT bins).
 - Warnings that remain with valid bands: coherence of a single 8 s window
   (one segment: the analytic threshold divides by zero; also before this
-  change), and `connectivity_BSI` of an all-zero input (0 / 0 and an empty
+  change; since section 8, a 16 s epoch that lost samples is such a segment),
+  and `connectivity_BSI` of an all-zero input (0 / 0 and an empty
   mean); both give the same values as before.
 - `connectivity_BSI` with the periodogram method: the band bins use the FFT
   length of the last channel's spectrum, which differs from the others when
@@ -351,11 +355,9 @@ or connectivity) is requested and the recording is shorter than one epoch,
 epoch is 4096 samples (EPOCH_LENGTH = 64 s)`. Requests with only IBI features
 (computed on the whole recording) and an empty feature list return as before,
 with no rows in `feats_median_ch`. Before, such a recording gave one padded
-epoch: values if more than half of it was data, NaN otherwise. Because NEURAL_py
-still uses 64 s epochs, the minimum recording length here is 64 s, against 16 s
-with the reference package's defaults; this is temporary: step 3 adopts the
-reference package's default settings (16 s epochs with 75 % overlap), as its
-author has confirmed.
+epoch: values if more than half of it was data, NaN otherwise. The minimum
+recording length was 64 s with the epochs of this commit; since section 8 it is
+16 s, as with the reference package's defaults.
 
 **Size of the change.** In the test data the complete epochs are bit-identical
 and only the final, padded epoch is dropped. Summary per feature (largest
@@ -428,8 +430,12 @@ is kept.
 - The hop at custom settings: `utils.gen_epoch_window` computes
   `ceil(L_epoch * ((100 - overlap) / 100))` in floating point, which can differ
   by one sample from the reference package's
-  `size - int(size * overlap // 100)`: e.g. a 100-sample epoch at 44 %
-  overlap gives 57 here and 56 there.
+  `size - int(size * overlap // 100)`. For a 100-sample epoch at 44 %
+  overlap the hops are 57 and 56 samples. This hop difference is deferred.
+  At 100 Hz with 16 s epochs and 44 % overlap, the floating-point hop rounds
+  up to 897 samples, as it did before 3d. In 2,496 samples only the epoch at
+  sample 0 fits. The reference hop is 896, giving starts `[0, 896]`.
+  The default 75 % and legacy 50 % overlaps match the reference grid.
 - rEEG: NEURAL_py still computes rEEG per ordinary epoch; the reference
   package computes it on its own 128 s summary windows (its README: "Selecting
   rEEG with the defaults requires at least 128 seconds of input"). Changed in
@@ -544,13 +550,16 @@ the previous code when the same settings were made by editing
 them; its `FEATURE_SET_ALL` less the 7 removed names). They equal the
 original's `NEURAL_parameters()`, checked with the original in its own
 environment and in the 2020 environment (values, key order and the groups'
-shared `FREQ_BANDS` list), and, for now, this repository's defaults. The
+shared `FREQ_BANDS` list), and, until section 7, this repository's defaults (the
+defaults changed since then are listed in `tests/test_params.py`,
+`CHANGED_DEFAULTS`). The
 regression tests (`compute_features(..., params)`), the edge cases (each
 `*_results(params=...)`), and the unit tests whose expected values were
 recorded with these settings (`test_band_bins.py`,
 `test_connectivity_crashes.py`, `test_spectral_diff_fix.py`, and the column
 counts of `test_removed_features.py`) pass them explicitly. The tests of general
-rules (epoch counts, FD bands) stay at the defaults. `make_reference.py` is
+rules stay at the defaults (epoch counts, since section 8 at both settings; FD
+bands). `make_reference.py` is
 unchanged: it calls the shared helpers without `params`, so the original runs
 with its own defaults; run again through the changed helpers, it gives the
 committed reference files byte for byte (the four modern ones with pandas
@@ -679,16 +688,19 @@ NaN samples are removed separately from the two channels of a pair, which
 leaves them different numbers of windows. It is raised as
 `KnownExtractorFailure`. Only its own two comparisons (summary, per epoch)
 expect it. They expect either it or a mismatch (`AssertionError`) until their
-remaining changes (3f and step 5) are made. With 16 s epochs (3d) the crash
-does not occur and the values still differ, so they stay expected failures
-without a change to the test. Any other exception on that input is still an
+remaining changes (3f and step 5) are made. With 16 s epochs (3d, section 8) the
+crash does not occur (the numbers of windows are 1 and 2, which numpy
+broadcasts) and the values differ, so they stay expected failures, now as a
+mismatch, without a change to the test. Any other exception on that input is still an
 error. Checked by injection: an unrelated `RuntimeError` in
 `spectral_flatness` makes its 9 comparisons fail; with 16 s / 75 % epochs
 emulated, exactly the 12 `spectral_power` and `spectral_relative_power`
 comparisons pass; and with a 2-3 Hz spectral band added as well, those 12
 fail.
 
-Now 170 comparisons are expected failures and none passes. Checked that they
+At this commit 170 comparisons are expected failures and none passes; since 3d
+the 12 of `spectral_power` and `spectral_relative_power` pass and 158 are
+expected failures. Checked at this commit that they
 can pass: with the epochs set to 16 s / 75 % in memory, `spectral_power` and
 `spectral_relative_power` agree at all three levels on both inputs without NaN
 (the 64 Hz per-epoch comparison covers 2,304 values per feature); the others
@@ -741,7 +753,7 @@ threshold switched off, NEURAL gives the same 78.98.
 `EPOCH_LENGTH` must be a finite number above 0 s and `EPOCH_OVERLAP` from 0 to
 99 %; both may be None, but not one alone. `check_reeg_window_settings` raises
 `ValueError` naming the key, before any window arithmetic, when an rEEG feature
-is requested.
+is requested. Since section 8 it also checks `overlap`, of the 2 s range windows.
 
 **Placement.** `feats_median_ch` and `feats_per_epochs` keep one row per
 ordinary epoch (`reeg_window_rows`):
@@ -750,8 +762,10 @@ ordinary epoch (`reeg_window_rows`):
   at the same sample. If none does (a non-integer sampling rate, or other
   settings), it goes in the last ordinary epoch starting before it.
 - The other rows of the rEEG columns are NaN.
-- With the defaults, 300 s at 64 Hz gives rows 0, 2 and 4 of 8. At 63.93 Hz
-  the windows at 63.57 s and 127.14 s go to rows 1 and 3.
+- With the ordinary epochs of this commit (64 s, 50 %), 300 s at 64 Hz gives
+  rows 0, 2 and 4 of 8. At 63.93 Hz the windows at 63.57 s and 127.14 s go to
+  rows 1 and 3. Since section 8 (16 s, 75 %): rows 0, 16 and 32 of 72, and at
+  63.93 Hz rows 0, 15 and 31 of 71.
 - A row holds one rEEG value, so windows that would share a row raise
   `ValueError`, before any feature is computed. This happens when the ordinary
   epochs are coarser than the rEEG windows: their hop is longer than the rEEG
@@ -825,6 +839,230 @@ such keys), so the regression tests are unchanged.
   mixed, and with a NaN window. Exactly the ranges above 50 change. On the
   test signals, the switch now changes `rEEG_upper_margin`.
 
+## 8. Ordinary epochs of 16 s with 75 % overlap (3d)
+
+**Settings.** `params['EPOCH_LENGTH'] = 16` (seconds) and `['EPOCH_OVERLAP'] =
+75` (percent), the reference package's `FeatureConfig.epoch_seconds` and
+`overlap_percent` (`config.py` 223-224). Before: 64 and 50. The epochs are made
+as before (section 4): L = floor(16 * Fs) samples, a hop of
+ceil(L * ((100 - 75) / 100)) samples, complete epochs only. At 75 % this hop is
+the reference package's `size - int(size * 75 // 100)` for every L. Section 4
+records the deferred hop difference at custom overlaps, including a 44 %
+example where the final complete epoch differs.
+
+**What changes.**
+
+- Rows: `feats_median_ch` and `feats_per_epochs` have one row every 4 s, e.g.
+  72 for 300 s (was 8) and 897 for 60 min (was 111).
+- Values: every feature computed on the ordinary epochs (the 14 spectral,
+  amplitude, FD and connectivity features). rEEG and IBI values are unchanged:
+  rEEG has its own windows (section 7), IBI uses the whole recording.
+- rEEG rows: each rEEG value moves to the row that now starts with its window.
+  300 s at 64 or 256 Hz: rows 0, 16 and 32 of 72 (were 0, 2 and 4 of 8). At
+  63.93 Hz the epochs start every 256 samples, and the windows at 4064 and
+  8128 samples go to rows 15 and 31 of 71 (were 1 and 3 of 8).
+- Minimum recording: 16 s (floor(16 * Fs) samples) without rEEG features, 128 s
+  (`int(128 * Fs)` samples) with them and so for a default call. IBI-only
+  requests are unaffected.
+- A shorter run of missing data now removes rows of its own: an epoch is still
+  skipped at 50 % NaN or more, that is from 8 s of 16 s (was 32 s of 64 s). In
+  the artefacts test recording 16 of 72 rows are NaN (were 2 of 8).
+- Columns are unchanged (59 for a default call).
+
+Summary change (`feats_median_all`), 300 s test recordings, against the previous
+commit's defaults. For each feature the band with the largest change:
+
+| Feature | Clean | Artefacts |
+| --- | --- | --- |
+| `spectral_power` | -13.8 % | -9.8 % |
+| `spectral_relative_power` | +1.4 % | +1.1 % |
+| `spectral_flatness` | -2.5 % | -2.5 % |
+| `spectral_diff` | +163 % | +219 % |
+| `spectral_entropy` | -0.7 % | -1.1 % |
+| `spectral_edge_frequency` | -1.0 % | -0.5 % |
+| `FD` | +0.1 % | -0.1 % |
+| `amplitude_skew` | +122 % | +73 % |
+| `amplitude_kurtosis` | -8.2 % | -9.2 % |
+| `amplitude_env_mean` | -14.9 % | -7.1 % |
+| `amplitude_env_SD` | -19.0 % | -15.3 % |
+| `connectivity_BSI` | +78 % | +77 % |
+| `connectivity_corr` | -14.4 % | +9.6 % |
+| `connectivity_coh_mean` (see below) | -76 % | -62 % |
+| rEEG (5), IBI (4) | none | none |
+
+**Accepted values.** `EPOCH_LENGTH`, `EPOCH_OVERLAP` and rEEG's `overlap` (of
+its 2 s range windows) are checked before any window arithmetic, with the
+reference package's limits. Its `config._window` (lines 85-87) checks every
+window length and overlap:
+
+```
+_number(seconds, "window_seconds", 0)                    # finite, above 0
+_number(overlap, "overlap_percent", 0, 99, closed=True)  # 0 to 99
+```
+
+for the ordinary epochs (line 246) and the range windows (line 146), and
+`extraction._epochs` (lines 204-206) requires an epoch of at least two samples.
+NEURAL raises `ValueError` naming the setting, e.g. `params['EPOCH_OVERLAP']
+must be from 0 to 99 percent; got -50`. The ordinary epochs are checked for
+every request, IBI only and empty ones included, because the rows are these
+epochs (`generate_all_features.check_epoch_settings`; `epoch_count`,
+`overlap_epochs`, `get_max_num_epochs` and `reeg_window_rows` check them too).
+rEEG's `overlap` is checked when an rEEG feature is requested, with rEEG's own
+windows or on the ordinary epochs (`check_reeg_window_settings`), and by
+`main_rEEG`; the reference package checks it for every request.
+
+The table compares the errors at 64 Hz with commit cf7d939. In grouped rows,
+`<value>` stands for the supplied value as printed in the error (`nan` or
+`inf` for the non-finite inputs).
+
+| Setting | Before | Now |
+| --- | --- | --- |
+| `EPOCH_LENGTH` 0 | `ZeroDivisionError` | `ValueError: params['EPOCH_LENGTH'] must be a finite number of seconds above 0; got 0` |
+| `EPOCH_LENGTH` 0.01 s (no sample) | `ZeroDivisionError` | `ValueError: params['EPOCH_LENGTH'] must span at least two samples; got 0.01, 0.64 samples at 64 Hz` |
+| `EPOCH_LENGTH` 0.02 s (one sample) | **accepted** | `ValueError: params['EPOCH_LENGTH'] must span at least two samples; got 0.02, 1.28 samples at 64 Hz` |
+| `EPOCH_LENGTH` -1 | `ValueError: negative dimensions are not allowed` | `ValueError: params['EPOCH_LENGTH'] must be a finite number of seconds above 0; got -1` |
+| `EPOCH_LENGTH` NaN, infinite | `ValueError: cannot convert float NaN to integer`, `OverflowError` | `ValueError: params['EPOCH_LENGTH'] must be a finite number of seconds above 0; got <value>` |
+| `EPOCH_OVERLAP` -50, -0.1 | **accepted** with gaps between epochs (-50 % gave 3 rows for 300 s) | `ValueError: params['EPOCH_OVERLAP'] must be from 0 to 99 percent; got <value>` |
+| `EPOCH_OVERLAP` 99.5 | **accepted** (720 rows for 300 s) | `ValueError: params['EPOCH_OVERLAP'] must be from 0 to 99 percent; got 99.5` |
+| `EPOCH_OVERLAP` 100 | `ZeroDivisionError` | `ValueError: params['EPOCH_OVERLAP'] must be from 0 to 99 percent; got 100` |
+| `EPOCH_OVERLAP` 150 | `Recording is shorter than one analysis epoch` | `ValueError: params['EPOCH_OVERLAP'] must be from 0 to 99 percent; got 150` |
+| `EPOCH_OVERLAP` NaN, infinite | as `EPOCH_LENGTH` | `ValueError: params['EPOCH_OVERLAP'] must be from 0 to 99 percent; got <value>` |
+| rEEG `overlap` -50, 99.5 | **accepted** | `ValueError: params['rEEG']['overlap'] must be from 0 to 99 percent; got <value>` |
+| rEEG `overlap` 100 | `ZeroDivisionError` | `ValueError: params['rEEG']['overlap'] must be from 0 to 99 percent; got 100` |
+| rEEG `overlap` 150 | `... is shorter than one range window` | `ValueError: params['rEEG']['overlap'] must be from 0 to 99 percent; got 150` |
+| rEEG `overlap` NaN, infinite | as `EPOCH_LENGTH` | `ValueError: params['rEEG']['overlap'] must be from 0 to 99 percent; got <value>` |
+
+With `params=None` and an edited `NEURAL_parameters()`, values that are not
+numbers also raise this error (a given `params` is checked by
+`check_parameters` first). Not checked, as before: rEEG's `L_window` (0 gives
+`ZeroDivisionError`), the spectral and connectivity `L_window` and `overlap`
+(a spectral overlap of -50 % is accepted; most others give `Feature function
+not found`) and `EPOCH_IGNORE_PRC_NANS`. A length that is within the limits
+but absurd (1e12 s) fails with `MemoryError`, as before.
+
+**Interim: coherence and gaps, until 3f and step 5.** The connectivity windows
+change in 3f and the missing-data rules in step 5. Until then, 16 s epochs
+combine badly with two existing behaviours:
+
+- Coherence threshold at 64 Hz. The default Bartlett windows are still 8 s, and a 16 s
+  epoch holds two of them (a 64 s epoch eight). The analytic threshold is
+  1 - 0.05 ** (1 / (2 - 1)) = 0.95 (it was 0.348), so most of the coherence is set
+  to 0: the summary is 0.08-0.11 per band on the clean 64 Hz fixture input, and
+  0.33-0.35 with 64 s epochs. These values do not match the reference
+  package's 4 s windows (its threshold uses 13 windows) and should not be used.
+- Clean data at a non-integer rate (step 3f). At 63.93 Hz a 16 s epoch has
+  1,022 samples. For the analytic threshold, `connectivity_coh` counts
+  `floor(1022 / (8 * 63.93)) = 1` Bartlett window. The threshold calculation
+  divides by zero and gives 1. On 300 s of clean synthetic data, all four
+  `connectivity_coh_mean` bands were zero in all 71 rows. The two channel
+  pairs produced 142 divide-by-zero warnings. With only the epoch length
+  changed to 64 s, every band had positive coherence in every row.
+- Coherence with missing samples. NaN samples are removed separately from the
+  two channels. If the first channel of a pair keeps 8 s to less than 16 s,
+  the threshold divides by zero (`RuntimeWarning`) and becomes 1: all its
+  coherence is 0. With less than 8 s it is -19, so nothing is set to 0. If
+  the two channels keep different numbers of windows (1 and 2), numpy
+  broadcasts them and the result is wrong; with 64 s epochs the counts (7 and
+  8) could not be broadcast and the feature failed. On the fixture input with
+  NaN, 14 of 135 pair-epochs lost samples: 4 got the threshold 1, and 10 (these 4
+  included) had unequal windows. In the artefacts test recording one of the 72
+  rows is all 0.
+- Gaps in one channel. The 50 % rule counts the samples of all channels
+  together, so an epoch is kept when one channel has no data in it.
+  `connectivity_BSI`, `connectivity_corr` and `connectivity_coh_mean` then fail
+  (`Feature function not found`, from an `IndexError`), and so does a default
+  call. The failure is not new, but a gap that fills one epoch is enough: it
+  takes 16 s to 20 s (depending on where the gap starts), against 64 s to 96 s
+  with 64 s epochs (`connectivity_corr` already fails with one sample left). (Coherence failed before for any
+  gap that left unequal windows.) NEURAL's own preprocessing removes
+  artefacts from every retained channel at the same samples (checked on the
+  artefacts test recording), and such gaps do not cause it. Data with gaps in
+  single channels can. The reference package leaves a pair with NaN out of
+  the epoch (step 5).
+- Staggered gaps in a pair (step 5). At 64 Hz, one channel was missing at
+  40–48 s and its partner at 48–56 s. With two other channels clean, only
+  25 % of all samples in the epoch starting at 40 s were missing, so the
+  epoch passed the aggregate check. Neither channel was empty, but removing
+  the union of their missing samples left `connectivity_corr` with no shared
+  samples. Its call to `hilbert` raised `ValueError: N must be positive.`,
+  reported by the default call as `Feature function not found: connectivity_corr`.
+  The full call succeeded on the same data with 64 s epochs and 50 % overlap.
+  Keeping 75 % overlap with 64 s epochs instead reached the unequal coherence
+  window counts described above.
+
+`tests/test_params.py` records these (`test_known_...`). With the original
+settings passed, coherence and the gaps behave exactly as before.
+
+**Runtime.** Both timings cover the 19 non-IBI features in one call on 8
+channels at 64 Hz. The first used Python 3.14.7, NumPy 2.5.4, SciPy 1.18.1
+and pandas 3.1.0. The regression tests' generator produced the 60 min
+synthetic recording. Each ratio uses the original and 3d times from the
+same run.
+
+| Recording | Rows (original → 3d) | First timing (original → 3d) | Second timing (original → 3d) | Ratio across timings |
+| --- | --- | --- | --- | --- |
+| 300 s test recording (clean) | 8 → 72 | 3.5 → 13.3 s (median of 5) | 3.6 → 15.1 s | 3.8–4.2× |
+| 60 min synthetic | 111 → 897 | 46.1 → 165.3 s (median of 2) | 36.0 → 165.9 s | 3.6–4.6× |
+
+On the 300 s recording, computed one by one: the four amplitude features take
+8.3 s (were 1.1 s), `connectivity_corr` 1.7 s (0.23 s), FD 0.82 s (0.15 s),
+the six spectral features 1.8 s (0.55 s) and the five rEEG features 0.2 s
+(1.4 s; rEEG now has 3 windows and one band). The spectral and connectivity
+windows (3e, 3f) will add to this.
+
+**Who assumed 64 s epochs.** Checked in `src/`, `tests/`, `experiments/`, the
+docs and the demos:
+
+- `src/`: nothing depends on the length; `generate_all_features` and its
+  helpers read the settings. A docstring of `rEEG.gen_rEEG` named 64 s
+  (corrected). `overlap_epochs` and `epoch_count` keep `overlap=50` as the
+  default of their argument (the original's signature);
+  `generate_all_features` always passes the setting. `preprocessing_EEG.overlap_epochs`
+  (unused) is unchanged.
+- `demos.py`: uses 5 and 10 min recordings (and a 2 min one without features);
+  all five demos run.
+- `experiments/sensitivity`: passes the original settings (section 5); a quick
+  run gives byte-identical JSON results to before.
+- Tests: those with recorded values pass the original settings; those of the
+  epoch rules are now run at both (`test_complete_epochs.py`,
+  `test_epoch_count.py`).
+
+**Restoring the original epochs:** `params['EPOCH_LENGTH'],
+params['EPOCH_OVERLAP'] = 64, 50`.
+
+**Verification.**
+
+- (a) Comparison with commit cf7d939 on every stored case (52 cases, 48
+  `generate_all_features` calls), with the original settings passed: all
+  outputs, column names and printed text are identical, and so are the
+  warnings (the same statements, some at shifted line numbers). `tests/data`
+  is unchanged, and the original NEURAL in its own environments gives the
+  committed reference files again.
+- (b) The reference package's `_epochs`, in its own environment, on 72
+  recording lengths at 64, 100, 256, 63.93, 64.1 and 127.99 Hz (among them L - 1, L,
+  L + H - 1, L + H, L + 3H, L + 3H + H // 2, 300 s, 1000 s and 3600 s): the same
+  starts, lengths and counts on 54 (7,405 epochs), the same error on the 18
+  shorter than one epoch. At 64.1 Hz the epoch has 1025 samples, where a 'hamm'
+  hop would differ by one. At the first six of these lengths, at 64, 256, 63.93
+  and 64.1 Hz, rows equal epochs in every output
+  (`tests/test_complete_epochs.py`).
+- (c) The fixtures: the 12 `spectral_power` and `spectral_relative_power`
+  comparisons pass; nothing else changed from expected failure to pass.
+- (d) The reference package configured with NEURAL's current spectral windows
+  (2 s Hamming, 50 %, FFT length equal to the window): all six spectral features
+  agree per epoch, per channel and in the summary, to at most 3e-15 relative on
+  the two fixture inputs without NaN (2,304 and 928 epoch values per banded
+  feature), and to 4.7e-13 on noise at 63.93 and 64.1 Hz. `spectral_power` at
+  the reference's own defaults: at most 1.1e-13 absolute and 5.2e-16 relative.
+  The input with NaN differs where the reference gives NaN (step 5).
+- (e) The values accepted and rejected for `epoch_seconds`, `overlap_percent`
+  and the range windows' `overlap_percent` were recorded from the reference
+  package; NEURAL accepts and rejects the same ones, with the same number of
+  epochs (`tests/test_epoch_settings.py`; NEURAL also accepts numpy integers).
+- (f) Against the previous commit's defaults: the rEEG values and summaries
+  are identical (only their rows moved) on both test recordings, and the IBI
+  outputs are unchanged (NaN here, without the burst detector).
+
 ## Assumptions for review
 
 - Missing data: the handling of NaN inside epochs will follow
@@ -836,8 +1074,14 @@ such keys), so the regression tests are unchanged.
   NEURAL_py parameter and an app setting.
 - IBI: the burst detector and the IBI features will follow 0.6.1 (step 6).
 - Settings: neural_eeg_features 0.6.1 is the reference, and its default
-  settings (16 s epochs with 75 % overlap and the others) will be adopted in
-  step 3, as the reference package's author has confirmed.
+  settings are adopted in step 3, as the reference package's author has
+  confirmed. Done: rEEG (section 7), the ordinary epochs of 16 s with 75 %
+  overlap (section 8). To come: the spectral (3e) and connectivity (3f) windows.
+- Interim connectivity: between 3d and 3f, `connectivity_coh_mean` at the
+  defaults is not usable, even on clean data. Until step 5, connectivity can
+  fail when a gap fills an epoch in one channel or when a pair has no shared
+  samples (section 8). This assumes
+  that no version between these changes is released or used for analysis.
 - rEEG placement: rEEG values are placed in `feats_median_ch` and
   `feats_per_epochs` by start time. Each rEEG window goes in the row of the
   ordinary epoch that starts with it (else the last complete one starting
@@ -847,3 +1091,8 @@ such keys), so the regression tests are unchanged.
   missing-data rule will stay selectable in steps 4-5, so that results at the
   original settings (passed as `params`, section 5) can still be reproduced
   and the regression tests can keep comparing them with the original NEURAL.
+- Runtime: the new defaults are slower, and this is accepted. With 3d the 19
+  non-IBI features took 3.8–4.2 times as long as at the original settings on
+  the 300 s test recording (8 channels, 64 Hz), and 3.6–4.6 times as long on
+  the 60 min synthetic recording (section 8). 3e and 3f will add to
+  it and update these numbers.

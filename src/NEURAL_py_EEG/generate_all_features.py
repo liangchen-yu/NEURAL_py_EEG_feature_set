@@ -70,6 +70,23 @@ def size_feature(feat_name, params=None):
 EPOCH_GROUPS = ("spectral", "amplitude", "rEEG", "FD", "connectivity")
 
 
+def check_epoch_settings(L_window, overlap, Fs):
+    """Raise ValueError naming params['EPOCH_LENGTH'] or ['EPOCH_OVERLAP'] unless
+    they describe usable ordinary epochs, with the limits of
+    neural_eeg_features 0.6.1: a finite length above 0 s and an overlap from 0
+    to 99 % (config._window, for epoch_seconds and overlap_percent), and an
+    epoch of at least two samples (extraction._epochs). generate_all_features
+    checks them for every request, before any window arithmetic: its rows are
+    the ordinary epochs whatever is requested. So do the functions here that
+    compute epochs (epoch_count, overlap_epochs, get_max_num_epochs and
+    reeg_window_rows)."""
+    NEURAL_parameters.check_window_length(L_window, "params['EPOCH_LENGTH']")
+    NEURAL_parameters.check_window_overlap(overlap, "params['EPOCH_OVERLAP']")
+    if L_window * Fs < 2:
+        raise ValueError("params['EPOCH_LENGTH'] must span at least two samples; got %r, %g samples at %g Hz"
+                         % (L_window, L_window * Fs, Fs))
+
+
 def epoch_count(N, Fs, L_window, overlap=50, window_type="rect"):
     """
     Number of complete epochs in N samples: (N - L_epoch) // L_hop + 1, or 0
@@ -86,6 +103,7 @@ def epoch_count(N, Fs, L_window, overlap=50, window_type="rect"):
     :param window_type: window type (sets the hop; overlap_epochs' default 'rect')
     :return: number of epochs
     """
+    check_epoch_settings(L_window, overlap, Fs)
     L_hop, L_epoch, dum = utils.gen_epoch_window(overlap, L_window, window_type, Fs)
     if N < L_epoch:
         return 0
@@ -120,6 +138,7 @@ def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect"):
     :return:
     """
 
+    check_epoch_settings(L_window, overlap, Fs)
     L_hop, L_epoch, win_epoch = utils.gen_epoch_window(
         overlap, L_window, window_type, Fs
     )
@@ -144,11 +163,14 @@ def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect"):
 def check_reeg_window_settings(params):
     """Raise ValueError naming the setting unless params['rEEG']['EPOCH_LENGTH']
     and ['EPOCH_OVERLAP'] are both None (rEEG on the ordinary epochs) or both
-    usable numbers, with the limits of neural_eeg_features 0.6.1 (config._window,
-    for summary_seconds and summary_overlap_percent): a finite length above 0 s
-    and an overlap from 0 to 99 %. reeg_windows calls it before any window
-    arithmetic, so only requests with an rEEG feature are checked."""
+    usable numbers, and ['overlap'] (of the 2 s range windows) is usable, with
+    the limits of neural_eeg_features 0.6.1 (config._window, for
+    summary_seconds, summary_overlap_percent and overlap_percent): a finite
+    length above 0 s and an overlap from 0 to 99 %. reeg_windows calls it
+    before any window arithmetic, so only requests with an rEEG feature are
+    checked."""
     reeg = params["rEEG"]
+    NEURAL_parameters.check_window_overlap(reeg["overlap"], "params['rEEG']['overlap']")
     length, overlap = reeg["EPOCH_LENGTH"], reeg["EPOCH_OVERLAP"]
     if length is None and overlap is None:
         return
@@ -156,19 +178,14 @@ def check_reeg_window_settings(params):
         raise ValueError("params['rEEG']['EPOCH_LENGTH'] and ['EPOCH_OVERLAP'] must both be numbers (rEEG's "
                          "own windows) or both None (rEEG on the ordinary epochs); got %r and %r"
                          % (length, overlap))
-    # NaN fails both comparisons
-    if not 0 < length < np.inf:
-        raise ValueError("params['rEEG']['EPOCH_LENGTH'] must be a finite number of seconds above 0; got %r"
-                         % (length,))
-    if not 0 <= overlap <= 99:
-        raise ValueError("params['rEEG']['EPOCH_OVERLAP'] must be from 0 to 99 percent; got %r" % (overlap,))
+    NEURAL_parameters.check_window_length(length, "params['rEEG']['EPOCH_LENGTH']")
+    NEURAL_parameters.check_window_overlap(overlap, "params['rEEG']['EPOCH_OVERLAP']")
 
 
 def reeg_windows(N, Fs, params):
     """
     rEEG's own summary windows in a recording of N samples, as
-    neural_eeg_features 0.6.1 makes them (reeg.range_summary_windows, with
-    extraction._validate_recording_settings for the minimum length): a list
+    neural_eeg_features 0.6.1 makes them (reeg.range_summary_windows): a list
     of (first sample, last sample + 1). None when params['rEEG']['EPOCH_LENGTH']
     and ['EPOCH_OVERLAP'] are both None: rEEG then uses the ordinary epochs,
     as the original NEURAL. Unusable settings raise ValueError
@@ -181,13 +198,15 @@ def reeg_windows(N, Fs, params):
     Window k starts at range window k * step, step = S - int(S * EPOCH_OVERLAP
     / 100), that is at sample k * step * H, and ends with range window
     k * step + S - 1. With an overlap above 0 there are (R - S) // step + 1
-    windows, R = (N - L) // H + 1 range windows (complete windows only); a
-    recording shorter than int(EPOCH_LENGTH * Fs) samples has none (see
-    reeg_length_error). At 0 % overlap there are ceil(R / S), the last one
-    holding the remaining range windows. At the defaults (128 s, 50 %, 2 s
-    rectangular range windows) a window is 128 s at whole-number sampling
-    rates; at others it can be shorter (63.93 Hz: 64 range windows of 127
-    samples, 8128 samples rather than floor(128 * 63.93) = 8183).
+    windows, R = (N - L) // H + 1 range windows (complete windows only; none
+    if R < S). At 0 % overlap there are ceil(R / S), the last one holding the
+    remaining range windows. At the defaults (128 s, 50 %, 2 s rectangular
+    range windows) a window is 128 s at whole-number sampling rates; at others
+    it can be shorter (63.93 Hz: 64 range windows of 127 samples, 8128 samples
+    rather than floor(128 * 63.93) = 8183). The minimum length of a recording
+    is not checked here but by reeg_length_error (which
+    generate_all_features calls first): 8182 samples at 63.93 Hz give the
+    one window (0, 8128) here, and reeg_length_error rejects them.
     """
     check_reeg_window_settings(params)
     reeg = params["rEEG"]
@@ -248,6 +267,7 @@ def reeg_window_rows(windows, N, Fs, params):
     coarse for the rEEG windows, either because their hop is longer than the
     rEEG step, or because the last complete ordinary epoch starts well before
     the last rEEG windows (ordinary epochs longer than the rEEG windows)."""
+    check_epoch_settings(params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"], Fs)
     L_hop = utils.gen_epoch_window(params["EPOCH_OVERLAP"], params["EPOCH_LENGTH"], "rect", Fs)[0]
     n_rows = epoch_count(N, Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"])
     rows = [min(start // L_hop, n_rows - 1) for start, stop in windows]
@@ -291,7 +311,11 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          settings (params['spectral'], params['amplitude'],
                          params['rEEG'], params['FD'], params['connectivity']).
                          The epoch settings are params['EPOCH_LENGTH'],
-                         ['EPOCH_OVERLAP'] and ['EPOCH_IGNORE_PRC_NANS'].
+                         ['EPOCH_OVERLAP'] and ['EPOCH_IGNORE_PRC_NANS'];
+                         unusable lengths and overlaps of the ordinary epochs
+                         (check_epoch_settings, for every request) and of rEEG's
+                         windows (check_reeg_window_settings, when an rEEG
+                         feature is requested) raise ValueError naming the setting.
                          params['FEATURE_SET_ALL'] is the feature set when feat_set
                          is None; a given feat_set decides both the features computed
                          and the columns (FEATURE_SET_ALL then only orders them, see
@@ -316,7 +340,10 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
         feats_median_all - DataFrame containing the the median over all channels and epochs. Separated in freq bands
 
     The rows of feats_median_ch and feats_per_epochs are the ordinary epochs
-    (EPOCH_LENGTH, EPOCH_OVERLAP). The rEEG features use their own windows
+    (EPOCH_LENGTH, EPOCH_OVERLAP; default 16 s with 75 % overlap, one every
+    4 s, as neural_eeg_features 0.6.1). A recording shorter than one epoch
+    raises ValueError when an epoch-based feature (any but IBI) is requested.
+    The rEEG features use their own windows
     (params['rEEG']['EPOCH_LENGTH'] and ['EPOCH_OVERLAP'], default 128 s with
     50 % overlap, as neural_eeg_features 0.6.1; reeg_windows): each window's
     value is in the row of the ordinary epoch that starts with it (else the
@@ -404,6 +431,9 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     # feature is computed; a supported name missing from a custom
     # params['FEATURE_SET_ALL'] is still accepted.
     NEURAL_parameters.check_requested_features(feat_set)
+    # The rows are the ordinary epochs, whatever is requested (the helpers
+    # below check the same; here it comes before rEEG's windows).
+    check_epoch_settings(params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"], Fs)
 
     # The rEEG features need one of rEEG's own windows (as neural_eeg_features
     # 0.6.1, which checks this first: at least 128 s with the defaults), and

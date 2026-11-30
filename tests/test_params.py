@@ -12,8 +12,8 @@
   unknown key, a value of the wrong kind) raises ValueError naming the
   setting, before any feature is computed.
 - neural_outputs.original_settings() (the original NEURAL's settings, which
-  the regression tests pass) has that structure and, for now, equals the
-  defaults.
+  the regression tests pass) has that structure and differs from the defaults
+  only as listed (CHANGED_DEFAULTS).
 
 Input: the deterministic synthetic EEG of synthetic_edf.py (tests/
 edge_cases.py), 4 bipolar channels (2 left/right pairs), 128 s at 64 Hz.
@@ -39,10 +39,11 @@ MAIN = {"spectral": spectral_features.main_spectral, "amplitude": amplitude_feat
 PRISTINE_DEFAULTS = NEURAL_parameters.NEURAL_parameters()
 
 
-def make_data(with_nan=False):
-    bip = edge_cases.bipolar(edge_cases.referential(seconds=128))[CHANNELS].iloc[::4].reset_index(drop=True)
+def make_data(with_nan=False, seconds=128):
+    bip = edge_cases.bipolar(edge_cases.referential(seconds=seconds))[CHANNELS].iloc[::4].reset_index(drop=True)
     if with_nan:
-        bip.iloc[40 * FS:40 * FS + 100, 0] = np.nan  # 1.6 s in channel F3_C3: in the first two 64 s epochs
+        bip.iloc[40 * FS:40 * FS + 100, 0] = np.nan
+        # 1.6 s in channel F3_C3: in the four 16 s epochs that start at 28, 32, 36 and 40 s
     return {"eeg_data": bip, "Fs": FS, "ch_labels": list(CHANNELS)}
 
 
@@ -134,6 +135,8 @@ CHANGED_DEFAULTS = {
     ("rEEG", "freq_bands"): ([[0.5, 4], [4, 7], [7, 13], [13, 30]], [1, 20]),
     ("rEEG", "EPOCH_LENGTH"): (None, 128),
     ("rEEG", "EPOCH_OVERLAP"): (None, 50),
+    (None, "EPOCH_LENGTH"): (64, 16),
+    (None, "EPOCH_OVERLAP"): (50, 75),
 }
 
 
@@ -203,7 +206,8 @@ SETTINGS_CASES = [
     ("connectivity_corr", {"connectivity.freq_bands": TWO_BANDS}, DATA),
     ("connectivity_corr", {"connectivity.FILTER_REPLACE_ARTEFACTS": "zeros"}, DATA_NAN),
     ("spectral_power", {"EPOCH_LENGTH": 32}, DATA),
-    ("amplitude_env_SD", {"EPOCH_OVERLAP": 75}, DATA),
+    ("amplitude_env_SD", {"EPOCH_OVERLAP": 50}, DATA),
+    ("FD", {"EPOCH_LENGTH": 64, "EPOCH_OVERLAP": 50}, DATA),  # the original NEURAL's epochs
     ("connectivity_BSI", {"EPOCH_LENGTH": 32, "EPOCH_OVERLAP": 25}, DATA),
     ("spectral_entropy", {"EPOCH_IGNORE_PRC_NANS": 0.1}, DATA_NAN),
 ]
@@ -259,6 +263,95 @@ def test_known_coherence_failures_are_unchanged(settings, error):
     with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
         run(["connectivity_coh_mean"], params)
     assert isinstance(raised.value.__context__, error)
+
+
+def with_gap(channels, channel, start, seconds):
+    """DATA's channels, with NaN in one of them from start for seconds."""
+    eeg = DATA["eeg_data"][channels].copy()
+    eeg.iloc[start * FS:int((start + seconds) * FS), channels.index(channel)] = np.nan
+    return {"eeg_data": eeg, "Fs": FS, "ch_labels": list(channels)}
+
+
+@pytest.mark.parametrize("feature", ["connectivity_BSI", "connectivity_corr", "connectivity_coh_mean"])
+@pytest.mark.parametrize("settings, start, seconds", [(NEURAL_parameters.NEURAL_parameters, 40, 16),
+                                                      (neural_outputs.original_settings, 32, 64)],
+                         ids=["default", "original settings"])
+@pytest.mark.parametrize("channel", ["C3_O1", "C4_O2"])
+def test_known_failure_with_a_channel_without_data_in_an_epoch(channel, settings, start, seconds, feature):
+    """Until step 5 (the reference package excludes a pair with NaN from the
+    epoch): a channel with no sample left in an epoch, in an epoch kept by
+    the 50 % rule, makes the connectivity features fail, as before 3d; the gap
+    now needs to fill 16 s, not 64 s. The features that are computed per
+    channel skip such an epoch of that channel. (With 64 s epochs, coherence
+    already fails at an epoch that holds a part of the gap: see the next test.)"""
+    data = with_gap(CHANNELS, channel, start, seconds)
+    with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
+        run([feature], settings(), data)
+    unequal_windows = feature == "connectivity_coh_mean" and settings is neural_outputs.original_settings
+    assert type(raised.value.__context__) is (ValueError if unequal_windows else IndexError)
+    assert np.isfinite(run(["spectral_power"], settings(), data)[2]["spectral_power"]).all()
+
+
+def test_known_coherence_of_16_s_epochs_until_3f():
+    """16 s epochs hold two of the default 8 s Bartlett windows, so the
+    analytic threshold is 1 - 0.05 ** (1 / (2 - 1)) = 0.95 (eight windows in 64 s:
+    0.348). An epoch whose first channel lost samples has one window left:
+    the threshold divides by zero (a warning) and is 1, and all its coherence
+    is set to 0; the second channel's two windows are averaged with that one
+    (with 64 s epochs, unequal counts of 7 and 8 fail). 3f adopts the reference
+    package's 4 s windows and its count."""
+    pair = ["C3_O1", "C4_O2"]
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = generate_all_features.generate_all_features(with_gap(pair, "C3_O1", 40, 1),
+                                                          feat_set=["connectivity_coh_mean"])
+    values = per_epoch_values("connectivity_coh_mean", out)
+    # the epochs starting at 28, 32, 36 and 40 s hold the gap
+    assert np.flatnonzero((values == 0).all(axis=1)).tolist() == [7, 8, 9, 10] and not np.isnan(values).any()
+    divide = [w for w in caught if issubclass(w.category, RuntimeWarning) and "divide by zero" in str(w.message)]
+    assert len(divide) == 4
+    second = per_epoch_values("connectivity_coh_mean",
+                              run(["connectivity_coh_mean"], None, with_gap(pair, "C4_O2", 40, 1)))
+    assert (second[7:11] != 0).any(axis=1).all()
+    with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
+        run(["connectivity_coh_mean"], neural_outputs.original_settings(), with_gap(pair, "C3_O1", 40, 1))
+    assert "operands could not be broadcast" in str(raised.value.__context__)
+
+
+def test_known_coherence_of_clean_non_integer_rate_epochs_until_3f():
+    """The analytic threshold counts only one Bartlett window at 63.93 Hz,
+    even with no missing samples. With longer epochs the same signal has
+    positive coherence in every band."""
+    rate = 63.93
+    data = make_data(seconds=300)
+    data["eeg_data"] = data["eeg_data"].iloc[:round(300 * rate)]
+    data["Fs"] = rate
+    assert np.isfinite(data["eeg_data"].to_numpy()).all()
+
+    feature = "connectivity_coh_mean"
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = generate_all_features.generate_all_features(data, feat_set=[feature])
+    values = per_epoch_values(feature, out)
+    assert values.shape == (71, 4) and (values == 0).all()
+    divide = [w for w in caught if issubclass(w.category, RuntimeWarning) and "divide by zero" in str(w.message)]
+    assert len(divide) == 142  # one warning per pair per epoch
+    longer = per_epoch_values(feature, run([feature], change(EPOCH_LENGTH=64), data))
+    assert (longer > 0).all()
+
+
+def test_known_default_call_fails_with_staggered_pair_gaps_until_step_5():
+    """The 40 s epoch passes the aggregate NaN check, but connectivity_corr
+    gives hilbert an empty array after removing either channel's NaNs."""
+    data = with_gap(CHANNELS, "C3_O1", 40, 8)
+    edge_cases.set_values(data["eeg_data"], "C4_O2", 48 * FS, 56 * FS, np.nan)
+    with pytest.raises(ValueError, match="Feature function not found: connectivity_corr") as raised:
+        run(None, data=data)
+    cause = raised.value.__context__
+    assert isinstance(cause, ValueError) and str(cause) == "N must be positive."
+
+    longer = run(None, change(EPOCH_LENGTH=64, EPOCH_OVERLAP=50), data)
+    assert np.isfinite(per_epoch_values("connectivity_corr", longer)).all()
 
 
 def test_feature_set_all_is_read_from_params():
