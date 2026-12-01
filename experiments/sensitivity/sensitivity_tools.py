@@ -50,6 +50,9 @@ FS_NEW = 64  # output rate of preprocessing_EEG.main_preprocessing (its default)
 # neural_eeg_features 0.6.1)
 FEATURES = [f for f in PARAMS["FEATURE_SET_ALL"] if not f.startswith("IBI")]
 GROUPS = ("spectral", "amplitude", "connectivity", "rEEG", "FD")
+# The hop rule for the functions called directly below (this repository's
+# NEURAL takes one; the original has no such argument).
+HOP_RULE = {"hop_rule": PARAMS["HOP_RULE"]} if "HOP_RULE" in PARAMS else {}
 
 
 def group_of(feature):
@@ -345,7 +348,8 @@ def decision_quantities(ref, montage, Fs):
 
 def epochs_of(eeg_column, Fs):
     """The 64 s epochs (50 % overlap) generate_all_features makes from one channel."""
-    return generate_all_features.overlap_epochs(eeg_column, Fs, PARAMS["EPOCH_LENGTH"], PARAMS["EPOCH_OVERLAP"])
+    return generate_all_features.overlap_epochs(eeg_column, Fs, PARAMS["EPOCH_LENGTH"], PARAMS["EPOCH_OVERLAP"],
+                                                **HOP_RULE)
 
 
 def epoch_is_used(x):
@@ -378,7 +382,7 @@ def run_feature_stages(eeg, Fs):
                         y = butterworth(x, Fs, band[1], band[0], 5, mode)
                         envelope = np.abs(scipy_signal.hilbert(y[~np.isnan(y)])) ** 2
                         reeg = np.asarray(rEEG.gen_rEEG(y, p["overlap"], p["L_window"], p["window_type"], Fs,
-                                                        p["APPLY_LOG_LINEAR_SCALE"]), dtype=float)
+                                                        p["APPLY_LOG_LINEAR_SCALE"], **HOP_RULE), dtype=float)
                     else:
                         y = np.full(len(x), np.nan)
                         envelope = np.array([])
