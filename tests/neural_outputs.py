@@ -99,6 +99,7 @@ def original_settings():
     params['spectral']['L_window'] = 2
     params['spectral']['window_type'] = 'hamm'
     params['spectral']['overlap'] = 50
+    params['spectral']['n_fft'] = None  # a setting this repository added: an FFT as long as the window
     params['spectral']['freq_bands'] = params['FREQ_BANDS']
     params['spectral']['total_freq_bands'] = [params['FREQ_BANDS'][0][0], params['FREQ_BANDS'][-1][-1]]
     params['spectral']['SEF'] = 0.95

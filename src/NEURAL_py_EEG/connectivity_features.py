@@ -43,6 +43,7 @@ def gen_cross_spectrum(x, y, Fs, param_st):
     Example:
 
     """
+    Fs = NEURAL_parameters.plain_number(Fs)
     L_window = param_st["L_window"]
     window_type = param_st["window_type"]
     overlap = param_st["overlap"]
@@ -66,11 +67,13 @@ def gen_cross_spectrum(x, y, Fs, param_st):
     # ---------------------------------------------------------------------
     # Welch cross - PSD
     # ---------------------------------------------------------------------
+    # (an 'n_fft' in param_st is used here as in gen_spectrum; the connectivity
+    # settings have none, so the FFT is as long as the window)
     S_x, Nfreq, f_scale, win_epoch = spectral_features.gen_STFT(
-        x, L_window, window_type, overlap, Fs, 1
+        x, L_window, window_type, overlap, Fs, 1, n_fft=param_st.get("n_fft")
     )
     S_y, Nfreq, f_scale, win_epoch = spectral_features.gen_STFT(
-        y, L_window, window_type, overlap, Fs, 1
+        y, L_window, window_type, overlap, Fs, 1, n_fft=param_st.get("n_fft")
     )
 
     S_xy = S_x * np.conjugate(S_y)  # check this
@@ -333,6 +336,8 @@ def connectivity_coh(
     :param freq_bands:
     :return:
     """
+    params_st, Fs = NEURAL_parameters.plain_settings(params_st), NEURAL_parameters.plain_number(Fs)
+
     # check to see if using the right PSD estimate
     # (only 'PSD' or 'bartlett-PSD' allowed)
     if params_st["method"] == "periodogram" or params_st["method"] == "robust-PSD":
@@ -751,6 +756,8 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None):
             raise ValueError("No default parameters found")
     if "connectivity" in params:
         params = params["connectivity"]
+
+    params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
 
     freq_bands = np.array(params["freq_bands"])
     # Reject unusable bands before computing (as neural_eeg_features 0.6.1),

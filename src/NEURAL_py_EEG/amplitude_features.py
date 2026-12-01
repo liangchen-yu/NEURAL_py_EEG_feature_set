@@ -125,6 +125,7 @@ def main_amplitude(x, Fs, feat_name, params=None):
         else:
             raise ValueError("No default parameters found")
 
+    params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
     frequency_bands = params["freq_bands"]
 
     band_count = len(frequency_bands)

@@ -17,7 +17,8 @@ neural_eeg_features 0.6.1, seven features were removed, `amplitude_skew` and
 `amplitude_kurtosis` are now bias-corrected, frequency bands select their FFT bins
 independently, and only complete epochs are used, which changes the epoch-based features of
 recordings that do not end on an epoch boundary; and default settings are changed to the
-reference package's, so far for rEEG and the epochs (16 s with 75 % overlap), which changes
+reference package's, so far for rEEG, the epochs (16 s with 75 % overlap) and the spectral
+windows (4 s Blackman-Harris, 75 % overlap, 4096-point FFT), which changes
 the default values of all these features (see "Changes to match neural_eeg_features 0.6.1").
 With the original settings passed as `params`, the results are those described above.
 
@@ -284,16 +285,47 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   - `spectral_power` and `spectral_relative_power` now match the reference fixtures on both
     inputs without NaN, at all three levels (12 comparisons that were expected failures).
   - Across two timing runs on 8 channels at 64 Hz, the 19 non-IBI features took 3.8–4.2 times
-    as long as at the original settings for 300 s of data, and 3.6–4.6 times as long for 60 min.
+    as long as at the original settings for 300 s of data, and 3.4–4.6 times as long for 60 min
+    (with two later measurements).
   - Interim, until the connectivity windows (3f) and the missing-data rules (step 5) follow:
     at 64 Hz the coherence threshold is 0.95. Missing samples can give zero coherence or unequal
     window counts. At 63.93 Hz even clean epochs can give zero coherence in every band.
-    Connectivity can fail when a gap fills an epoch in one channel or when staggered gaps
-    leave a pair with no shared samples.
-    `tests/test_params.py` records both; details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`,
+    Connectivity can fail when a gap fills an epoch in one channel (with three or more channels)
+    or when staggered gaps leave a pair with no shared samples.
+    `tests/test_params.py` records these; details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`,
     section 8.
   - New: `tests/test_epoch_settings.py`. `tests/test_complete_epochs.py` and
     `tests/test_epoch_count.py` check the epoch rules at the default and the original settings.
+- **Spectral windows of the reference package: 4 s Blackman-Harris, 75 % overlap, 4096-point FFT**
+  (3e): **default `spectral_flatness`, `spectral_entropy`, `spectral_diff` and
+  `spectral_edge_frequency` values change**; every other output is bit-identical.
+  - `params['spectral']`: `L_window = 4` (before: 2), `window_type = 'blackmanharris'` (`'hamm'`),
+    `overlap = 75` (50), and the new `n_fft = 4096`: each window is padded with zeros to that
+    length (None: the window's length, as before). `spectral_power` and `spectral_relative_power`
+    use the periodogram of the whole epoch, without windows or padding, as before and as in the
+    reference package. The original windows: `params['spectral'].update(L_window=2, overlap=50,
+    window_type='hamm', n_fft=None)`; all stored outputs at the original settings are identical
+    to before. A complete `params` dictionary now needs the key `n_fft`.
+  - `n_fft` must be None or a whole number of at least 2, and at least the window length for the
+    features that use windows; otherwise `ValueError` names it, before any feature is computed
+    (new `spectral_features.check_fft_length`). At the defaults this concerns sampling rates of
+    1024.25 Hz or more, as in the reference package; before, they gave values.
+  - The 24 comparisons of these features with the reference fixtures on both inputs without NaN
+    now pass, and the 12 of 3d still do. The summary of `spectral_edge_frequency` on the input
+    with NaN passes too, by coincidence (the median hides the step 5 difference). Largest relative
+    difference 3.8e-15; below 1e-13 with other FFT algorithms, CPU features, library
+    versions and perturbed inputs (tolerance 1e-9).
+  - Known difference, deferred: at non-integer rates where the 4 s window has 4k + 2 or 4k + 3
+    samples (63.93 Hz: 255), the PSD hop is one sample longer than the reference package's, and
+    these four features differ (63.93 Hz: up to 10 % in a summary). Whole-number rates are equal.
+  - Timed in the same runs, the 19 non-IBI features take 4.4 times as long as at the original
+    settings for 300 s (single runs 3.9–5.3; 3d: 3.8), and 4.0 times for 60 min (3d: 3.5).
+  - NumPy numbers in the settings, and as the sampling frequency, are converted to Python numbers
+    before any arithmetic (`NEURAL_parameters.plain_number`, `plain_settings`): computed in their
+    own type they could overflow (`L_window = np.int8(4)` at 64 Hz gave a window of 0 samples) or
+    round. Python numbers give the same results as before. New: `tests/test_numpy_numbers.py`.
+  - New: `tests/test_spectral_windows.py`. Details in
+    `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 9.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

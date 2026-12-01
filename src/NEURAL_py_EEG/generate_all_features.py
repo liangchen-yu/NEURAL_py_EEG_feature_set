@@ -82,9 +82,10 @@ def check_epoch_settings(L_window, overlap, Fs):
     reeg_window_rows)."""
     NEURAL_parameters.check_window_length(L_window, "params['EPOCH_LENGTH']")
     NEURAL_parameters.check_window_overlap(overlap, "params['EPOCH_OVERLAP']")
-    if L_window * Fs < 2:
+    samples = NEURAL_parameters.plain_number(L_window) * NEURAL_parameters.plain_number(Fs)
+    if samples < 2:
         raise ValueError("params['EPOCH_LENGTH'] must span at least two samples; got %r, %g samples at %g Hz"
-                         % (L_window, L_window * Fs, Fs))
+                         % (L_window, samples, Fs))
 
 
 def epoch_count(N, Fs, L_window, overlap=50, window_type="rect"):
@@ -104,6 +105,7 @@ def epoch_count(N, Fs, L_window, overlap=50, window_type="rect"):
     :return: number of epochs
     """
     check_epoch_settings(L_window, overlap, Fs)
+    N, Fs, L_window, overlap = (NEURAL_parameters.plain_number(v) for v in (N, Fs, L_window, overlap))
     L_hop, L_epoch, dum = utils.gen_epoch_window(overlap, L_window, window_type, Fs)
     if N < L_epoch:
         return 0
@@ -112,6 +114,7 @@ def epoch_count(N, Fs, L_window, overlap=50, window_type="rect"):
 
 def shorter_than_one_epoch(N, Fs, L_window, overlap=50, window_type="rect"):
     """The ValueError for a recording of N samples shorter than one epoch."""
+    N, Fs, L_window, overlap = (NEURAL_parameters.plain_number(v) for v in (N, Fs, L_window, overlap))
     L_hop, L_epoch, dum = utils.gen_epoch_window(overlap, L_window, window_type, Fs)
     return ValueError(
         "Recording is shorter than one analysis epoch: %d samples (%g s at %g Hz); "
@@ -209,7 +212,8 @@ def reeg_windows(N, Fs, params):
     one window (0, 8128) here, and reeg_length_error rejects them.
     """
     check_reeg_window_settings(params)
-    reeg = params["rEEG"]
+    N, Fs = NEURAL_parameters.plain_number(N), NEURAL_parameters.plain_number(Fs)
+    reeg = NEURAL_parameters.plain_settings(params["rEEG"])
     length, overlap = reeg["EPOCH_LENGTH"], reeg["EPOCH_OVERLAP"]
     if length is None:
         return None  # both are None
@@ -241,7 +245,8 @@ def reeg_length_error(N, Fs, params):
     windows = reeg_windows(N, Fs, params)
     if windows is None:
         return None
-    reeg = params["rEEG"]
+    N, Fs = NEURAL_parameters.plain_number(N), NEURAL_parameters.plain_number(Fs)
+    reeg = NEURAL_parameters.plain_settings(params["rEEG"])
     if reeg["EPOCH_OVERLAP"]:
         needed = int(Fs * reeg["EPOCH_LENGTH"])
         what = "rEEG window"
@@ -268,6 +273,9 @@ def reeg_window_rows(windows, N, Fs, params):
     rEEG step, or because the last complete ordinary epoch starts well before
     the last rEEG windows (ordinary epochs longer than the rEEG windows)."""
     check_epoch_settings(params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"], Fs)
+    params = NEURAL_parameters.plain_settings(params)
+    N, Fs = NEURAL_parameters.plain_number(N), NEURAL_parameters.plain_number(Fs)
+    windows = [tuple(NEURAL_parameters.plain_number(v) for v in window) for window in windows]
     L_hop = utils.gen_epoch_window(params["EPOCH_OVERLAP"], params["EPOCH_LENGTH"], "rect", Fs)[0]
     n_rows = epoch_count(N, Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"])
     rows = [min(start // L_hop, n_rows - 1) for start, stop in windows]
@@ -315,7 +323,11 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          unusable lengths and overlaps of the ordinary epochs
                          (check_epoch_settings, for every request) and of rEEG's
                          windows (check_reeg_window_settings, when an rEEG
-                         feature is requested) raise ValueError naming the setting.
+                         feature is requested) raise ValueError naming the setting;
+                         so does a spectral FFT length shorter than the windows
+                         (spectral_features.check_fft_length, when a spectral feature
+                         that uses them is requested: with the defaults, at sampling
+                         rates of 1024.25 Hz or more; None or a longer n_fft works).
                          params['FEATURE_SET_ALL'] is the feature set when feat_set
                          is None; a given feat_set decides both the features computed
                          and the columns (FEATURE_SET_ALL then only orders them, see
@@ -434,6 +446,9 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     # The rows are the ordinary epochs, whatever is requested (the helpers
     # below check the same; here it comes before rEEG's windows).
     check_epoch_settings(params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"], Fs)
+    for feat_name in feat_set:
+        if feat_name.split("_")[0] == "spectral":
+            spectral_features.check_fft_length(feat_name, params["spectral"], Fs)
 
     # The rEEG features need one of rEEG's own windows (as neural_eeg_features
     # 0.6.1, which checks this first: at least 128 s with the defaults), and
@@ -441,6 +456,11 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     # computing anything. IBI-only requests (and an empty feature list) still
     # work on shorter recordings.
     reeg_requested = any(f.split("_")[0] == "rEEG" for f in feat_set)
+    if reeg_requested:
+        check_reeg_window_settings(params)
+    # The settings are checked (the messages show them as given): from here on,
+    # every number is a Python int or float.
+    params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
     if reeg_requested:
         error = reeg_length_error(len(eeg_data), Fs, params)
         if error is not None:

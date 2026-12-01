@@ -13,6 +13,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import pyedflib
 from NEURAL_py_EEG import mfiltfilt
+from NEURAL_py_EEG.NEURAL_parameters import plain_number
 
 
 # noinspection SpellCheckingInspection
@@ -179,6 +180,8 @@ def gen_epoch_window(L_overlap, L_epoch, win_type, Fs, GEN_PSD=None):
     if GEN_PSD is None:
         GEN_PSD = 0
 
+    # before any arithmetic: NumPy scalars can overflow or round in their type
+    L_overlap, L_epoch, Fs = plain_number(L_overlap), plain_number(L_epoch), plain_number(Fs)
     L_hop = (100 - L_overlap) / 100
     L_epoch = math.floor(L_epoch * Fs)
 
@@ -187,6 +190,8 @@ def gen_epoch_window(L_overlap, L_epoch, win_type, Fs, GEN_PSD=None):
         # if PSD
         # ---------------------------------------------------------------------
         L_hop = np.ceil((L_epoch - 1) * L_hop)
+        if np.isfinite(L_hop) and L_hop != 0:  # (a hop of 0 fails in gen_STFT, as before)
+            L_hop = int(L_hop)
 
         win_epoch = get_window(L_epoch, win_type)
         win_epoch = np.roll(win_epoch, math.floor(len(win_epoch) / 2))

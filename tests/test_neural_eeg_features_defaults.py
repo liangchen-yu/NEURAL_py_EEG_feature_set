@@ -53,7 +53,17 @@ CHANGES = {
     "6": "step 6 (burst detector and IBI features)",
 }
 ORDER = list(CHANGES)
-DONE = {"3c", "3d"}  # the changes made so far; each commit of step 3 and later adds its own
+DONE = {"3c", "3d", "3e"}  # the changes made so far; each commit of step 3 and later adds its own
+
+
+# Comparisons that already pass although NEURAL and the reference package still
+# treat the input's NaN differently (step 5), because a median hides it: 11
+# channel-epochs have an edge frequency here and NaN in the reference package,
+# which changes the per-channel median of one channel only, F4_C4 (26.977 Hz here,
+# 26.984 there), and neither value is one of the two middle ones of the 8 channels,
+# whose mean is the summary (27.0547 Hz). The per-channel and per-epoch comparisons
+# differ and stay expected failures.
+STEP_5_HIDDEN = {("64 Hz with missing samples", "spectral_edge_frequency", "summary")}
 
 
 def needs(feature, case):
@@ -130,7 +140,8 @@ def cases():
                     continue
                 if level == "per_channel" and feature.startswith("IBI"):
                     continue  # NEURAL returns the IBI features' summary only (no per-channel values)
-                remaining = sorted(needs(feature, case) - DONE, key=ORDER.index)
+                hidden = {"5"} if (case, feature, level) in STEP_5_HIDDEN else set()
+                remaining = sorted(needs(feature, case) - DONE - hidden, key=ORDER.index)
                 # A comparison with a known extractor failure expects that failure
                 # (KnownExtractorFailure, matched exactly) or, once an earlier change has
                 # removed the crash, a mismatch (AssertionError), until its remaining

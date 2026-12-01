@@ -65,10 +65,12 @@ def check_requested_features(feat_names):
 
 
 # Settings whose value may also be None: main_fd reads a None FD 'method' as
-# 'higuchi'; the rEEG window settings (see below).
+# 'higuchi'; the rEEG window settings and the spectral FFT length (see below).
 MAY_BE_NONE = {("FD", "method"),
                # None for both: rEEG on the ordinary epochs (the original NEURAL)
-               ("rEEG", "EPOCH_LENGTH"), ("rEEG", "EPOCH_OVERLAP")}
+               ("rEEG", "EPOCH_LENGTH"), ("rEEG", "EPOCH_OVERLAP"),
+               # None: an FFT as long as the window (the original NEURAL)
+               ("spectral", "n_fft")}
 # 0/1 switches, which may also be given as True / False.
 SWITCHES = {("REMOVE_ART",), ("rEEG", "APPLY_LOG_LINEAR_SCALE")}
 
@@ -84,7 +86,8 @@ def check_parameters(params):
     "params['spectral']['L_window'] is missing". The values themselves (e.g.
     the name of a window type, or an overlap of 150 %) are checked, if at all,
     by the functions that use them (the ordinary epochs and rEEG's windows:
-    generate_all_features.check_epoch_settings and check_reeg_window_settings).
+    generate_all_features.check_epoch_settings and check_reeg_window_settings;
+    the spectral FFT length: spectral_features.check_fft_length).
 
     generate_all_features calls this on the params it is given, so a mistyped
     or missing setting is reported before any feature is computed instead of
@@ -97,6 +100,30 @@ def check_parameters(params):
                          + "; ".join(problems))
 
 
+def plain_number(value):
+    """value as a Python int or float if it is a NumPy number (a scalar or a
+    zero-dimensional array), else value itself, unchanged. Arithmetic with a
+    NumPy scalar is done in its own type, which can overflow (np.int8(4) * 64
+    is 0) or round (np.float16(4097) is 4096), so the sampling frequency and
+    every number of the settings are converted before any arithmetic."""
+    if isinstance(value, np.ndarray) and value.ndim == 0:
+        value = value[()]
+    if isinstance(value, np.integer) and not isinstance(value, np.timedelta64):
+        return int(value)
+    if isinstance(value, np.floating):
+        return float(value)
+    return value
+
+
+def plain_settings(settings):
+    """settings (a dictionary, with its groups) with plain_number applied to
+    every number in it. The same dictionary if there is nothing to convert,
+    else a copy: the caller's is not changed. Lists are kept as they are."""
+    plain = {key: plain_settings(value) if isinstance(value, dict) else plain_number(value)
+             for key, value in settings.items()}
+    return settings if all(plain[key] is settings[key] for key in settings) else plain
+
+
 # The accepted range of a window length and of an overlap: those of
 # neural_eeg_features 0.6.1 (config._window, which every one of its windows is
 # checked with: _number(seconds, "window_seconds", 0), a finite number above 0,
@@ -106,14 +133,14 @@ def check_parameters(params):
 def check_window_length(value, name):
     """Raise ValueError naming the setting unless value is a finite number of
     seconds above 0. NaN fails the comparison."""
-    if _kind(value) != "a number" or not 0 < value < np.inf:
+    if _kind(value) != "a number" or not 0 < plain_number(value) < np.inf:
         raise ValueError("%s must be a finite number of seconds above 0; got %r" % (name, value))
 
 
 def check_window_overlap(value, name):
     """Raise ValueError naming the setting unless value is a number from 0 to
     99 (percent). NaN fails the comparison."""
-    if _kind(value) != "a number" or not 0 <= value <= 99:
+    if _kind(value) != "a number" or not 0 <= plain_number(value) <= 99:
         raise ValueError("%s must be from 0 to 99 percent; got %r" % (name, value))
 
 
@@ -285,12 +312,19 @@ def NEURAL_parameters():
     params['spectral'] = dict()
     params['spectral']['method'] = 'PSD'
 
-    # length of time - domain analysis window and overlap:
-    # (applies to 'spectral_power', 'spectral_relative_power',
-    # 'spectral_flatness', and 'spectral_diff' features)
-    params['spectral']['L_window'] = 2  # in seconds
-    params['spectral']['window_type'] = 'hamm'  # type of window
-    params['spectral']['overlap'] = 50  # overlap in percentage
+    # Length of the time-domain analysis windows, their type and overlap, and the FFT length:
+    # they apply to the spectra of 'spectral_flatness', 'spectral_entropy' and
+    # 'spectral_edge_frequency' (unless 'method' is 'periodogram') and to the spectrogram of
+    # 'spectral_diff'. 'spectral_power' and 'spectral_relative_power' always use the
+    # periodogram of the whole epoch (no window, no padding).
+    # As neural_eeg_features 0.6.1 (SpectralConfig.window_seconds, window, overlap_percent and
+    # n_fft). The original NEURAL: 2, 'hamm', 50 and an FFT as long as the window (n_fft None).
+    params['spectral']['L_window'] = 4  # in seconds
+    params['spectral']['window_type'] = 'blackmanharris'  # type of window
+    params['spectral']['overlap'] = 75  # overlap in percentage
+    # FFT length in samples: the windows are padded with zeros to it, so it must be at least the
+    # window length (spectral_features.check_fft_length; 4096 covers 4 s up to 1024 Hz)
+    params['spectral']['n_fft'] = 4096
     params['spectral']['freq_bands'] = params['FREQ_BANDS']
     params['spectral']['total_freq_bands'] = [params['FREQ_BANDS'][0][0], params['FREQ_BANDS'][-1][-1]]
     params['spectral']['SEF'] = 0.95  # spectral edge frequency

@@ -137,6 +137,10 @@ CHANGED_DEFAULTS = {
     ("rEEG", "EPOCH_OVERLAP"): (None, 50),
     (None, "EPOCH_LENGTH"): (64, 16),
     (None, "EPOCH_OVERLAP"): (50, 75),
+    ("spectral", "L_window"): (2, 4),
+    ("spectral", "window_type"): ("hamm", "blackmanharris"),
+    ("spectral", "overlap"): (50, 75),
+    ("spectral", "n_fft"): (None, 4096),
 }
 
 
@@ -176,9 +180,16 @@ def change(**settings):
 TWO_BANDS = [[0.5, 4], [4, 30]]
 # (feature, settings, data): each setting changes the feature's values
 SETTINGS_CASES = [
-    ("spectral_flatness", {"spectral.L_window": 4}, DATA),
+    ("spectral_flatness", {"spectral.L_window": 2}, DATA),
+    ("spectral_flatness", {"spectral.n_fft": None}, DATA),
+    ("spectral_entropy", {"spectral.n_fft": 512}, DATA),
+    ("spectral_diff", {"spectral.n_fft": 8192}, DATA),
+    ("spectral_edge_frequency", {"spectral.n_fft": 1000}, DATA),
+    # the original NEURAL's windows
+    ("spectral_entropy", {"spectral.L_window": 2, "spectral.window_type": "hamm", "spectral.overlap": 50,
+                          "spectral.n_fft": None}, DATA),
     ("spectral_entropy", {"spectral.method": "robust-PSD"}, DATA),
-    ("spectral_diff", {"spectral.overlap": 75}, DATA),
+    ("spectral_diff", {"spectral.overlap": 50}, DATA),
     ("spectral_diff", {"spectral.window_type": "hann"}, DATA),
     ("spectral_relative_power", {"spectral.total_freq_bands": [1, 25]}, DATA),
     ("spectral_edge_frequency", {"spectral.SEF": 0.8}, DATA),
@@ -292,6 +303,19 @@ def test_known_failure_with_a_channel_without_data_in_an_epoch(channel, settings
     assert np.isfinite(run(["spectral_power"], settings(), data)[2]["spectral_power"]).all()
 
 
+@pytest.mark.parametrize("feature", ["connectivity_BSI", "connectivity_corr", "connectivity_coh_mean"])
+def test_an_epoch_with_one_of_two_channels_missing_is_skipped(feature):
+    """With two channels, one without data in an epoch is 50 % of its samples:
+    the 50 % rule skips the epoch (a NaN row), and nothing fails. With three
+    channels it is a third, and the epoch is kept: the failure above."""
+    pair = ["C3_O1", "C4_O2"]
+    values = per_epoch_values(feature, run([feature], None, with_gap(pair, "C3_O1", 40, 16)))
+    assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == [10]  # the epoch starting at 40 s
+    assert np.isfinite(np.delete(values, 10, axis=0)).all()
+    with pytest.raises(ValueError, match="Feature function not found: " + feature):
+        run([feature], None, with_gap(["F3_C3"] + pair, "C3_O1", 40, 16))
+
+
 def test_known_coherence_of_16_s_epochs_until_3f():
     """16 s epochs hold two of the default 8 s Bartlett windows, so the
     analytic threshold is 1 - 0.05 ** (1 / (2 - 1)) = 0.95 (eight windows in 64 s:
@@ -370,7 +394,7 @@ def test_ibi_reads_no_settings():
     """The IBI features take no settings (main_IBI has no params), so params
     leaves them unchanged."""
     assert "params" not in inspect.signature(IBI_features.main_IBI).parameters
-    params = change(EPOCH_LENGTH=32, EPOCH_OVERLAP=75, **{"spectral.L_window": 4})
+    params = change(EPOCH_LENGTH=32, EPOCH_OVERLAP=75, **{"spectral.L_window": 2})
     data = {"eeg_data": DATA["eeg_data"][CHANNELS[:1]], "Fs": FS, "ch_labels": CHANNELS[:1]}
     new, old = run(["IBI_burst_prc"], params, data), run(["IBI_burst_prc"], None, data)
     # feat_st and feats_median_all hold the IBI values (feats_median_ch has a
@@ -612,7 +636,7 @@ def test_top_level_freq_bands():
 # params is not changed, and calls do not affect each other
 # ---------------------------------------------------------------------------
 def different_params():
-    return change(EPOCH_LENGTH=32, **{"spectral.L_window": 4, "spectral.window_type": "hann",
+    return change(EPOCH_LENGTH=32, **{"spectral.L_window": 2, "spectral.window_type": "hann", "spectral.n_fft": 2048,
                                       "amplitude.freq_bands": TWO_BANDS, "rEEG.L_window": 4,
                                       "FD.method": "katz", "connectivity.L_window": 4,
                                       "connectivity.coherence_zero_alpha": 0.5})
@@ -663,6 +687,9 @@ BAD_PARAMS = [
     ("missing in a group", lambda p: without(p, "spectral", "L_window"),
      r"params\['spectral'\]\['L_window'\] is missing"),
     ("missing group", lambda p: without(p, "connectivity"), r"params\['connectivity'\] is missing"),
+    ("missing FFT length", lambda p: without(p, "spectral", "n_fft"), r"params\['spectral'\]\['n_fft'\] is missing"),
+    ("text for a number or None", lambda p: dict(p, spectral=dict(p["spectral"], n_fft="4096")),
+     r"params\['spectral'\]\['n_fft'\] must be a number or None, not a string"),
     ("unknown", lambda p: dict(p, EPOCH_LENGHT=64),
      r"params\['EPOCH_LENGHT'\] is not a setting of NEURAL_parameters\(\)"),
     ("unknown in a group", lambda p: dict(p, spectral=dict(p["spectral"], Lwindow=4)),
@@ -708,11 +735,12 @@ def test_every_problem_is_named():
 
 @pytest.mark.parametrize("settings", [
     {"FD.method": None},  # main_fd: None means 'higuchi'
+    {"spectral.n_fft": None},  # an FFT as long as the window
     {"REMOVE_ART": False, "rEEG.APPLY_LOG_LINEAR_SCALE": True},  # 0/1 switches
     {"EPOCH_LENGTH": 32.5, "EPOCH_OVERLAP": np.int64(25), "spectral.SEF": np.float32(0.9)},
     {"spectral.freq_bands": ((0.5, 4), (4, 30)), "amplitude.freq_bands": np.array(TWO_BANDS)},
     {"rEEG.freq_bands": []},
-], ids=["FD method None", "switches as True/False", "int, float and numpy numbers", "tuples and arrays",
+], ids=["FD method None", "spectral n_fft None", "switches as True/False", "int, float and numpy numbers", "tuples and arrays",
         "empty band list"])
 def test_values_of_the_right_kind_are_accepted(settings):
     NEURAL_parameters.check_parameters(change(**settings))

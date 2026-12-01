@@ -184,6 +184,7 @@ def main_rEEG(x, Fs, feat_name, params=None):
     # Before any window arithmetic (gen_rEEG's).
     NEURAL_parameters.check_window_overlap(params["overlap"], "params['rEEG']['overlap']")
 
+    params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
     freq_bands = params["freq_bands"]
     # A flat [low, high] pair (the default [1, 20]) is one band; only its first
     # two values are used, as main_fd and generate_all_features' column names.

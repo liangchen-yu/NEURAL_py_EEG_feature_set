@@ -12,6 +12,12 @@ from NEURAL_py_EEG import NEURAL_parameters
 BAND_FEATURES = ("spectral_power", "spectral_relative_power", "spectral_flatness", "spectral_entropy",
                  "spectral_diff")
 TOTAL_BAND_FEATURES = ("spectral_relative_power", "spectral_edge_frequency")
+# The spectral features whose spectrum is made by params['method'] (the Welch
+# PSD by default). spectral_power and spectral_relative_power use the
+# periodogram of the whole epoch, and spectral_diff the spectrogram, whatever
+# the method. The same in neural_eeg_features 0.6.1 (spectral.py, lines 130,
+# 144 and 174).
+METHOD_FEATURES = ("spectral_flatness", "spectral_entropy", "spectral_edge_frequency")
 
 
 def check_band(low, high, Fs, name="frequency band"):
@@ -20,6 +26,7 @@ def check_band(low, high, Fs, name="frequency band"):
     The reference package neural_eeg_features 0.6.1 rejects such bands before
     computing any feature (its config.Band and
     extraction._validate_recording_settings)."""
+    low, high, Fs = (NEURAL_parameters.plain_number(v) for v in (low, high, Fs))
     if not (np.isfinite(low) and np.isfinite(high)):
         raise ValueError("%s [%g, %g] Hz: the edges must be finite numbers" % (name, low, high))
     if not high > low:
@@ -61,6 +68,42 @@ def _bins(low, high, n_fft, Fs):
     return np.arange(max(first, 0), min(last, n_fft // 2) + 1)
 
 
+def _fft_length(n_fft, name):
+    """n_fft as a Python int (None stays None), so that arithmetic with it
+    cannot overflow a NumPy integer type. ValueError naming it unless it is
+    None or a whole number (int or NumPy integer) of at least 2."""
+    if n_fft is None:
+        return None
+    # True is the whole number 1; np.timedelta64 counts as a NumPy integer
+    if not isinstance(n_fft, (int, np.integer)) or isinstance(n_fft, np.timedelta64) or int(n_fft) < 2:
+        raise ValueError("%s must be None or a whole number of at least 2; got %r" % (name, n_fft))
+    return int(n_fft)
+
+
+def check_fft_length(feat_name, params_st, Fs):
+    """Raise ValueError naming params['spectral']['n_fft'] unless it can be used
+    for the spectral feature feat_name, with the limits of
+    neural_eeg_features 0.6.1: None (an FFT as long as the window, the original
+    NEURAL) or a whole number of at least 2 (its config._fft_size) and, for
+    the features that use windows, at least the window length in samples,
+    floor(L_window * Fs) (its spectral.stft). spectral_power,
+    spectral_relative_power and the features made from a periodogram use no
+    windows. A missing 'n_fft' is None. generate_all_features and
+    main_spectral call it before any spectrum is computed."""
+    n_fft = _fft_length(params_st.get("n_fft"), "params['spectral']['n_fft']")
+    if n_fft is None:
+        return
+    windowed = feat_name == "spectral_diff" or (feat_name in METHOD_FEATURES
+                                                and params_st["method"].lower() != "periodogram")
+    # floor(L_window * Fs) > n_fft, without a floor of NaN
+    L_window, Fs = NEURAL_parameters.plain_number(params_st["L_window"]), NEURAL_parameters.plain_number(Fs)
+    if windowed and L_window * Fs >= n_fft + 1:
+        raise ValueError(
+            "params['spectral']['n_fft'] must be at least the window length in samples (for %s); got %r, but a "
+            "window of params['spectral']['L_window'] = %g s has %d samples at %g Hz"
+            % (feat_name, params_st["n_fft"], L_window, math.floor(L_window * Fs), Fs))
+
+
 # noinspection SpellCheckingInspection
 def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
     """
@@ -73,7 +116,9 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
         x             - input signal
         Fs            - sampling frequency (in Hz)
         param_st      - parameter structure (with window length, window type, overlap,
-                        frequency bands, total frequency band, and method)
+                        frequency bands, total frequency band, and method; and, if it
+                        has one, the FFT length 'n_fft' of the PSD methods, see
+                        gen_STFT: the periodogram is never padded)
         SCALE_PSD     - scale PSD by factor of 2 (expect DC and Nyquist)? (0=no [default]
                         or 1=yes)
         total_band    - compute itotal_bandpass from param_st['total_freq_bands']
@@ -116,9 +161,11 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
 
 
     """
+    Fs = NEURAL_parameters.plain_number(Fs)
     L_window = param_st["L_window"]
     window_type = param_st["window_type"]
     overlap = param_st["overlap"]
+    n_fft = param_st.get("n_fft")
     spec_method = param_st["method"].lower()
 
     # remove nans
@@ -137,7 +184,7 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
         # Welch PSD
         # ---------------------------------------------------------------------
         S_stft, Nfreq, f_scale, win_epoch = gen_STFT(
-            x, L_window, window_type, overlap, Fs
+            x, L_window, window_type, overlap, Fs, n_fft=n_fft
         )
         pxx = np.nanmean(S_stft, 0)
         # N = len(pxx)
@@ -151,7 +198,7 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
         # Welch PSD with median instead of mean
         # ---------------------------------------------------------------------
         S_stft, Nfreq, f_scale, win_epoch = gen_STFT(
-            x, L_window, window_type, overlap, Fs
+            x, L_window, window_type, overlap, Fs, n_fft=n_fft
         )
         pxx = np.nanmedian(S_stft, 0)
         # N = len(pxx) # Need to verify this
@@ -203,7 +250,7 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
     return pxx, itotal_bandpass, f_scale, Nfreq, fp
 
 
-def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0):
+def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0, n_fft=None):
     """
     gen_STFT: Short-time Fourier transform (or spectrogram)
     Syntax: S_stft,Nfreq,f_scale,win_epoch = spectral_features.gen_STFT(x,L_window,window_type,overlap,Fs)
@@ -215,9 +262,14 @@ def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0):
         Fs           - sampling frequency (Hz)
         STFT_OR_SPEC - return short-time Fourier transform (STFT) or spectrogram
                    (0=spectrogram [default] and 1=STFT)
+        n_fft        - FFT length in samples: each window is padded with zeros at its
+                   end to this length, which gives more frequency bins (Nfreq / Fs
+                   per Hz). Default None: the window length (no padding). Anything
+                   but None or a whole number of at least 2, or a length below the
+                   window length, raises ValueError
     Outputs:
         S_stft     - spectrogram
-        Nfreq      - length of FFT
+        Nfreq      - length of FFT (n_fft, or the window length)
         f_scale    - frequency scaling factor
         win_epoch  - window
 
@@ -245,6 +297,8 @@ def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0):
         import matplotlib.pyplot as plt
     """
 
+    n_fft = _fft_length(n_fft, "n_fft")
+    Fs = NEURAL_parameters.plain_number(Fs)
     L_hop, L_epoch, win_epoch = utils.gen_epoch_window(
         overlap, L_window, window_type, Fs, 1
     )
@@ -255,7 +309,10 @@ def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0):
         N_epochs = 1
 
     nw = np.array(range(L_epoch))
-    Nfreq = L_epoch
+    Nfreq = L_epoch if n_fft is None else n_fft
+    if Nfreq < L_epoch:
+        # np.fft.fft would cut the windows (as neural_eeg_features 0.6.1, spectral.stft)
+        raise ValueError("n_fft (%d) must be at least the window length in samples (%d)" % (Nfreq, L_epoch))
 
     # ---------------------------------------------------------------------
     # generate short - time FT on all data:
@@ -270,7 +327,7 @@ def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0):
 
     f_scale = Nfreq / Fs
 
-    S_stft = np.empty([N_epochs, L_epoch])
+    S_stft = np.empty([N_epochs, Nfreq])
     if STFT_OR_SPEC:
         S_stft = S_stft.astype(complex)
         for k in range(N_epochs):
@@ -404,9 +461,10 @@ def spectral_diff(x, Fs, feat_name, params_st):
     NaN: a window with any NaN sample has an all-NaN spectrum; the
     differences that involve it are NaN and left out of the median. With no
     valid difference the result is NaN, with a numpy RuntimeWarning: a single
-    window (with the defaults, any input shorter than 3 s, including inputs
-    shorter than the 2 s window) gives "Mean of empty slice"; every window
-    NaN gives "All-NaN slice encountered".
+    window (with the defaults, 4 s windows with 75 % overlap, any input shorter
+    than 5 s at whole-number rates, including inputs shorter than the window)
+    gives "Mean of empty slice"; every window NaN gives "All-NaN slice
+    encountered".
 
     :param x: Epoch data
     :param Fs: Sampling frequency
@@ -416,7 +474,7 @@ def spectral_diff(x, Fs, feat_name, params_st):
     """
     # a) generate spectrogram
     S_stft, Nfreq, f_scale, dum = gen_STFT(
-        x, params_st["L_window"], params_st["window_type"], params_st["overlap"], Fs
+        x, params_st["L_window"], params_st["window_type"], params_st["overlap"], Fs, n_fft=params_st.get("n_fft")
     )
 
     N_epochs, M = S_stft.shape
@@ -531,6 +589,8 @@ def main_spectral(x, Fs, feat_name, params=None):
     if feat_name in TOTAL_BAND_FEATURES and "total_freq_bands" in params:
         total = params["total_freq_bands"]
         check_band(total[0], total[1], Fs, "spectral total_freq_bands")
+    check_fft_length(feat_name, params, Fs)
+    params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
 
     try:
         if feat_name == "spectral_relative_power":

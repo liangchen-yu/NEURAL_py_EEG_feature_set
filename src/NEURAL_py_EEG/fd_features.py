@@ -189,6 +189,8 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None):
         else:
             raise ValueError("No default parameters found")
 
+    params, fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(fs)
+
     # As in MATLAB, the generic name 'FD' takes its method from the settings.
     if feat_name == "FD":
         # Missing or None means Higuchi, as before 'method' was read.

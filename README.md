@@ -131,7 +131,12 @@ Step 3 of the changes to match neural_eeg_features 0.6.1 changes several default
 original NEURAL (commit 78c9425) to that package's (see
 `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`). So far: the ordinary epochs are 16 s with
 75 % overlap, one every 4 s (`params['EPOCH_LENGTH']` and `['EPOCH_OVERLAP']`; before: 64 s
-with 50 %), so features other than rEEG and IBI need at least 16 s; and rEEG has one band,
+with 50 %), so features other than rEEG and IBI need at least 16 s; the spectral windows are
+4 s Blackman-Harris windows with 75 % overlap, padded with zeros to a 4096-point FFT
+(`params['spectral']['L_window']`, `['window_type']`, `['overlap']` and `['n_fft']`; before: 2 s
+Hamming, 50 % and an FFT as long as the window, `n_fft = None`), for `spectral_flatness`,
+`spectral_entropy`, `spectral_edge_frequency` and `spectral_diff` (the two power features use
+the periodogram of the whole epoch, as before); and rEEG has one band,
 1-20 Hz, and its own 128 s windows with 50 % overlap (`params['rEEG']['freq_bands']`, `['EPOCH_LENGTH']` and
 `['EPOCH_OVERLAP']`); each of its values is in the row of `feats_median_ch` and
 `feats_per_epochs` of the ordinary epoch that starts with its window or, if none starts there,
@@ -143,14 +148,23 @@ all that of the last complete ordinary epoch (192 s with one 192 s epoch: the wi
 and `EPOCH_OVERLAP` from 0 to 99 %; rEEG's `EPOCH_LENGTH` must be above 0 s and its
 `EPOCH_OVERLAP` from 0 to 99 %, or both `None`, and its `overlap` (of the 2 s range windows)
 from 0 to 99 %; otherwise `ValueError` names the setting (rEEG's are checked when an rEEG
-feature is requested, the others always). The other changes are to come (the spectral and
-connectivity windows).
+feature is requested, the others always). `n_fft` must be `None` or a whole number of
+at least 2 and, only for the features that use a window (those four; with the method
+`'periodogram'`, only `spectral_diff`), at least the window length in samples; otherwise
+`ValueError` names it. With the default 4096 that
+limits the four windowed spectral features, and so a default call, to rates below 1024.25 Hz; use
+`None` or a longer `n_fft` above. The other changes are to come (the connectivity windows).
+
+At non-integer sampling rates these four features can differ from neural_eeg_features 0.6.1: at
+63.93 Hz the hop between windows is 64 samples here and 63 there. At whole-number rates the hops
+are equal. This is a known, deferred difference.
 
 Two effects of the 16 s epochs are temporary. Until the connectivity windows change in step 3f,
 the default `connectivity_coh_mean` is unreliable. At 64 Hz its threshold counts just two 8 s
 Bartlett windows. At 63.93 Hz it counts only one, even on clean data. All four bands were zero
 in every row of a clean 300 s recording. Until the missing-data rules change in step 5, a gap
-that fills an epoch in one channel can make a default call fail. Staggered gaps can also cause
+that fills an epoch in one channel can make a default call fail (with three or more channels;
+with two, such an epoch is skipped). Staggered gaps can also cause
 a failure. At 64 Hz, gaps at 40–48 s and 48–56 s in opposite channels of a pair left each
 channel with data but no shared samples in the epoch starting at 40 s. With two other channels
 clean, the epoch passed the missing-data check and `connectivity_corr` failed in `hilbert`.
@@ -158,15 +172,17 @@ The same call succeeded at 64 s / 50 % overlap. Artefact removal marks the same 
 every retained channel, so it does not create these staggered gaps.
 
 Across two timing runs on eight channels at 64 Hz, the 19 non-IBI features took 3.8–4.2 times
-as long as at the original settings for 300 s of data, and 3.6–4.6 times as long for 60 min.
-The paired timings are in section 8 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
+as long as at the original settings for 300 s of data, and 3.4–4.6 times as long for 60 min
+(with two later measurements), with the 16 s epochs alone. With the spectral windows as well, they
+take 4.4 times as long for 300 s (single runs 3.9–5.3) and 4.0 times for 60 min.
+The paired timings are in sections 8 and 9 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
 These lines restore the original values of the
 settings step 3 changes (each change of step 3 adds its settings here):
 ```
   params = NEURAL_parameters.NEURAL_parameters()
   params['EPOCH_LENGTH'], params['EPOCH_OVERLAP'] = 64, 50
-  params['spectral'].update(L_window=2, overlap=50, window_type='hamm')
+  params['spectral'].update(L_window=2, overlap=50, window_type='hamm', n_fft=None)
   params['connectivity'].update(method='bartlett-PSD', L_window=8, overlap=75, window_type='hamm')
   # rEEG: the four common bands, on the ordinary epochs
   params['rEEG'].update(freq_bands=[[0.5, 4], [4, 7], [7, 13], [13, 30]], EPOCH_LENGTH=None, EPOCH_OVERLAP=None)
@@ -399,7 +415,9 @@ No default parameter was changed. Results differ from the original only:
   default settings to the reference package's, so far for rEEG (one 1-20 Hz band, its own
   128 s windows with 50 % overlap; the rEEG features need at least 128 s) and the epochs (16 s
   with 75 % overlap instead of 64 s with 50 %; the features other than rEEG and IBI need at
-  least 16 s), and epoch lengths and overlaps that cannot be used raise `ValueError`; with the original
+  least 16 s) and the spectral windows (4 s Blackman-Harris with 75 % overlap and a 4096-point FFT
+  instead of 2 s Hamming with 50 %; for the four windowed spectral features), and epoch lengths,
+  overlaps and FFT lengths that cannot be used raise `ValueError`; with the original
   settings passed as `params` (see "All default parameters" above) the results are those
   above, as the tests check. rEEG's log-linear scaling (`APPLY_LOG_LINEAR_SCALE`, off by
   default) now works: it never changed a value before;
