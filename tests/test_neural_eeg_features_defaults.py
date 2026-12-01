@@ -53,7 +53,7 @@ CHANGES = {
     "6": "step 6 (burst detector and IBI features)",
 }
 ORDER = list(CHANGES)
-DONE = {"3c", "3d", "3e"}  # the changes made so far; each commit of step 3 and later adds its own
+DONE = {"3c", "3d", "3e", "3f"}  # the changes made so far; each commit of step 3 and later adds its own
 
 
 # Comparisons that already pass although NEURAL and the reference package still
@@ -110,12 +110,12 @@ def known_failure(case, feature, error):
     (case, feature): NaN samples removed separately from the two channels of a
     pair leave them different numbers of windows, which gen_cross_spectrum
     cannot multiply (7 and 8 with 64 s epochs); reported by main_connectivity
-    as "Feature function not found". With 3d's 16 s epochs the numbers are 1
-    and 2, which numpy broadcasts, and since the hop change such a pair is NaN
-    (the shorter channel has one window): values differ from the reference
-    package's (an AssertionError here) and the error can come back with other
-    windows (3f). The reference package excludes a pair with NaN from that
-    epoch (step 5)."""
+    as "Feature function not found". Between 3d and 3f (16 s epochs, 8 s
+    windows) the numbers were 1 and 2, which numpy broadcasts, and since the hop
+    change such a pair was NaN: values that differed from the reference
+    package's (an AssertionError here). With 3f's 4 s windows (11 and 13 in
+    these inputs' first such epoch) the error is back. The reference package
+    excludes a pair with NaN from that epoch (step 5)."""
     known = KNOWN_FAILURES.get((case, feature))
     if known is None:
         return None

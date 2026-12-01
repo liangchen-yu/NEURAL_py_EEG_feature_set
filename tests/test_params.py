@@ -142,6 +142,10 @@ CHANGED_DEFAULTS = {
     ("spectral", "window_type"): ("hamm", "blackmanharris"),
     ("spectral", "overlap"): (50, 75),
     ("spectral", "n_fft"): (None, 4096),
+    ("connectivity", "method"): ("bartlett-PSD", "PSD"),
+    ("connectivity", "L_window"): (8, 4),
+    ("connectivity", "window_type"): ("hamm", "blackmanharris"),
+    ("connectivity", "n_fft"): (None, 4096),
     (None, "HOP_RULE"): ("original", "reference"),
 }
 
@@ -187,8 +191,8 @@ SETTINGS_CASES = [
     ("spectral_entropy", {"spectral.n_fft": 512}, DATA),
     ("spectral_diff", {"spectral.n_fft": 8192}, DATA),
     ("spectral_edge_frequency", {"spectral.n_fft": 1000}, DATA),
-    ("connectivity_BSI", {"HOP_RULE": "original"}, DATA),  # the Bartlett hop, at every rate
-    ("connectivity_coh_mean", {"HOP_RULE": "original"}, DATA),
+    ("connectivity_coh_mean", {"HOP_RULE": "original"}, DATA),  # the nominal window count
+    ("connectivity_BSI", {"HOP_RULE": "original", "connectivity.overlap": 45}, DATA),
     ("spectral_diff", {"HOP_RULE": "original", "spectral.overlap": 44}, DATA),
     # the original NEURAL's windows
     ("spectral_entropy", {"spectral.L_window": 2, "spectral.window_type": "hamm", "spectral.overlap": 50,
@@ -214,9 +218,19 @@ SETTINGS_CASES = [
     ("FD", {"FD.qmax": 10}, DATA),
     ("FD", {"FD.freq_bands": [1, 20]}, DATA),
     ("FD", {"FD.FILTER_REPLACE_ARTEFACTS": "zeros"}, DATA_NAN),
-    ("connectivity_BSI", {"connectivity.method": "PSD"}, DATA),
+    ("connectivity_BSI", {"connectivity.method": "bartlett-PSD"}, DATA),
+    ("connectivity_BSI", {"connectivity.method": "robust-PSD"}, DATA),
+    ("connectivity_BSI", {"connectivity.L_window": 8}, DATA),
+    ("connectivity_BSI", {"connectivity.n_fft": None}, DATA),
     ("connectivity_BSI", {"connectivity.freq_bands": TWO_BANDS}, DATA),
-    ("connectivity_coh_mean", {"connectivity.L_window": 4}, DATA),
+    # the original NEURAL's windows
+    ("connectivity_BSI", {"connectivity.method": "bartlett-PSD", "connectivity.L_window": 8,
+                          "connectivity.window_type": "hamm", "connectivity.n_fft": None}, DATA),
+    ("connectivity_coh_mean", {"connectivity.method": "bartlett-PSD", "connectivity.L_window": 8,
+                               "connectivity.window_type": "hamm", "connectivity.n_fft": None}, DATA),
+    ("connectivity_coh_mean", {"connectivity.method": "bartlett-PSD"}, DATA),
+    ("connectivity_coh_mean", {"connectivity.L_window": 2}, DATA),
+    ("connectivity_coh_mean", {"connectivity.n_fft": 512}, DATA),
     ("connectivity_coh_mean", {"connectivity.coherence_zero_alpha": 0.5}, DATA),
     ("connectivity_coh_mean", {"connectivity.freq_bands": TWO_BANDS}, DATA),
     ("connectivity_corr", {"connectivity.freq_bands": TWO_BANDS}, DATA),
@@ -265,16 +279,13 @@ def test_surrogate_settings_reach_the_coherence(monkeypatch):
 @pytest.mark.parametrize("settings, error", [
     ({"connectivity.coherence_zero_level": "surr"}, IndexError),  # threshold of shape (1, N) as index
     ({"connectivity.coherence_zero_level": ""}, ValueError),  # compares .lower (no call) with ""
-    ({"connectivity.method": "PSD"}, TypeError),  # warnings.warn given a list as its message
-], ids=["surrogate threshold", "no threshold", "Welch PSD with the analytic threshold"])
+], ids=["surrogate threshold", "no threshold"])
 def test_known_coherence_failures_are_unchanged(settings, error):
-    """Three settings of connectivity_coh_mean fail in connectivity_coh,
-    with the code of main_connectivity, which is unchanged here: reported as
-    "Feature function not found", the error above being the cause. With the
-    Welch PSD, connectivity_coh switches to Bartlett with a warning whose
-    message is a list; Python's warnings registry cannot store it, which
-    fails from the second such warning on (here: the second epoch). The
-    defaults (analytic threshold, Bartlett PSD) do not reach these lines."""
+    """Two settings of connectivity_coh_mean fail in connectivity_coh, as in
+    the original: reported as "Feature function not found", the error above
+    being the cause. The default (the analytic threshold) does not reach these
+    lines. (A third, the Welch PSD with the analytic threshold, works since 3f:
+    tests/test_connectivity_windows.py.)"""
     params = change(**settings)
     with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
         run(["connectivity_coh_mean"], params)
@@ -298,72 +309,109 @@ def test_known_failure_with_a_channel_without_data_in_an_epoch(channel, settings
     epoch): a channel with no sample left in an epoch, in an epoch kept by
     the 50 % rule, makes the connectivity features fail, as before 3d; the gap
     now needs to fill 16 s, not 64 s. The features that are computed per
-    channel skip such an epoch of that channel. (With 64 s epochs, coherence
-    already fails at an epoch that holds a part of the gap: see the next test.)"""
+    channel skip such an epoch of that channel. (Coherence needs less than
+    that to fail: test_known_coherence_failure_with_missing_samples_until_step_5.)"""
     data = with_gap(CHANNELS, channel, start, seconds)
     with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
         run([feature], settings(), data)
-    unequal_windows = feature == "connectivity_coh_mean" and settings is neural_outputs.original_settings
+    # coherence already fails at the first epoch that holds a part of the gap (unequal numbers of windows)
+    unequal_windows = feature == "connectivity_coh_mean"
     assert type(raised.value.__context__) is (ValueError if unequal_windows else IndexError)
     assert np.isfinite(run(["spectral_power"], settings(), data)[2]["spectral_power"]).all()
 
 
-@pytest.mark.parametrize("feature", ["connectivity_BSI", "connectivity_corr", "connectivity_coh_mean"])
+@pytest.mark.parametrize("feature", ["connectivity_BSI", "connectivity_corr"])
 def test_an_epoch_with_one_of_two_channels_missing_is_skipped(feature):
     """With two channels, one without data in an epoch is 50 % of its samples:
     the 50 % rule skips the epoch (a NaN row), and nothing fails. With three
-    channels it is a third, and the epoch is kept: the failure above."""
+    channels it is a third, and the epoch is kept: the failure above.
+    (Coherence fails at the epochs that hold a part of the gap: next test.)"""
     pair = ["C3_O1", "C4_O2"]
     values = per_epoch_values(feature, run([feature], None, with_gap(pair, "C3_O1", 40, 16)))
-    # the epoch starting at 40 s; coherence is NaN for every epoch that holds a part of the gap (next test)
-    skipped = list(range(7, 14)) if feature == "connectivity_coh_mean" else [10]
+    skipped = [10]  # the epoch starting at 40 s
     assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == skipped
     assert np.isfinite(np.delete(values, skipped, axis=0)).all()
     with pytest.raises(ValueError, match="Feature function not found: " + feature):
         run([feature], None, with_gap(["F3_C3"] + pair, "C3_O1", 40, 16))
 
 
-def test_known_coherence_of_16_s_epochs_until_3f():
-    """16 s epochs hold two of the default 8 s Bartlett windows, so the
-    analytic threshold is 1 - 0.05 ** (1 / (2 - 1)) = 0.95 (eight windows in 64 s:
-    0.348); 3f adopts the reference package's 4 s windows. A pair with a channel
-    that lost samples, even one, has one window left there: NaN, without a
-    warning, whichever channel it is. With the original hop rule and count
-    (the code before the hop change) the threshold divided by zero and the
-    epoch became 0 if it was the first channel, and the second channel's one
-    window was averaged with the first's two; unequal counts of 7 and 8 (64 s
-    epochs) fail."""
+@pytest.mark.parametrize("channel", ["C3_O1", "C4_O2"])
+@pytest.mark.parametrize("seconds", [1 / FS, 1, 16])
+def test_known_coherence_failure_with_missing_samples_until_step_5(channel, seconds):
+    """Until step 5, which leaves a pair with missing samples out of the epoch:
+    the missing samples are removed from each channel of a pair on its own, so
+    with a gap in one of them, of a single sample (of 1,024) already, the two
+    have different numbers of 4 s windows (12 and 13), which
+    gen_cross_spectrum cannot multiply. Coherence then fails, and with it a
+    default call. (With the original settings, 64 s epochs and 8 s Bartlett
+    windows, it takes more than 7 samples: 7 windows and 8.) The other two
+    connectivity features have values there."""
     pair, feature = ["C3_O1", "C4_O2"], "connectivity_coh_mean"
-    for channel in pair:
-        for seconds in (1, 1 / FS):
-            with warnings.catch_warnings(record=True) as caught:
-                warnings.simplefilter("always")
-                out = generate_all_features.generate_all_features(with_gap(pair, channel, 41, seconds),
-                                                                  feat_set=[feature])
-            values = per_epoch_values(feature, out)
-            # the epochs starting at 28, 32, 36 and 40 s hold the gap
-            assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == [7, 8, 9, 10]
-            assert np.isfinite(np.delete(values, [7, 8, 9, 10], axis=0)).all()
-            assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        out = generate_all_features.generate_all_features(with_gap(pair, "C3_O1", 40, 1), feat_set=[feature],
-                                                          params=change(HOP_RULE="original"))
-    values = per_epoch_values(feature, out)
-    assert np.flatnonzero((values == 0).all(axis=1)).tolist() == [7, 8, 9, 10] and not np.isnan(values).any()
-    divide = [w for w in caught if issubclass(w.category, RuntimeWarning) and "divide by zero" in str(w.message)]
-    assert len(divide) == 4
-    with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
-        run(["connectivity_coh_mean"], neural_outputs.original_settings(), with_gap(pair, "C3_O1", 40, 1))
-    assert "operands could not be broadcast" in str(raised.value.__context__)
+    data = with_gap(pair, channel, 41, seconds)
+
+    def cause(settings):
+        with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
+            run([feature], settings, data)
+        return str(raised.value.__context__)
+
+    # windows left of the gap's channel in the first epoch that holds a part of it (it starts at 28 s)
+    windows = {1 / FS: 12, 1: 12, 16: 10}[seconds]
+    assert "operands could not be broadcast together" in cause(None)
+    assert "(%d,2049)" % windows in cause(None) and "(13,2049)" in cause(None)
+    original = neural_outputs.original_settings()
+    if seconds < 1:
+        assert np.isfinite(per_epoch_values(feature, run([feature], original, data))).all()
+    else:
+        assert "operands could not be broadcast together" in cause(original)
+    if seconds < 16:
+        for other in ("connectivity_BSI", "connectivity_corr"):
+            assert np.isfinite(per_epoch_values(other, run([other], None, data))).all()
+
+
+def test_coherence_of_16_s_epochs():
+    """A 16 s epoch holds 13 of the default 4 s windows, so the analytic
+    threshold is 1 - 0.05 ** (1 / (13 - 1)) = 0.2209, and every clean epoch has
+    coherence in every band (the reference package's values:
+    tests/test_connectivity_windows.py). Samples missing in both channels of a
+    pair (as artefact removal leaves them) give the two the same number of
+    windows, fewer than 13; a pair left with fewer than two is NaN, without a
+    warning, and left out of the median over the pairs."""
+    pair, feature = ["C3_O1", "C4_O2"], "connectivity_coh_mean"
+    count = connectivity_features.coherence_window_count(16 * FS, FS, NEURAL_parameters.NEURAL_parameters()["connectivity"])
+    assert count == 13 and round(1 - 0.05 ** (1 / (count - 1)), 4) == 0.2209
+    data = {"eeg_data": DATA["eeg_data"][pair], "Fs": FS, "ch_labels": pair}
+    clean = per_epoch_values(feature, run([feature], None, data))
+    assert clean.shape == (29, 4) and (clean > 0).all()
+
+    def both_missing(channels, start, seconds):
+        eeg = DATA["eeg_data"][channels].copy()
+        eeg.loc[eeg.index[start * FS:(start + seconds) * FS], pair] = np.nan
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = generate_all_features.generate_all_features({"eeg_data": eeg, "Fs": FS, "ch_labels": channels},
+                                                              feat_set=[feature])
+        assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+        return per_epoch_values(feature, out)
+
+    values = both_missing(pair, 41, 1)  # in the epochs starting at 28, 32, 36 and 40 s
+    assert np.isfinite(values).all()
+    assert np.flatnonzero((values != clean).any(axis=1)).tolist() == [7, 8, 9, 10]
+    # 12 of the 16 s of the epoch at 40 s (3 of the 8 channel-quarters): one window left in this pair
+    values = both_missing(CHANNELS, 41, 12)
+    other = ["F3_C3", "F4_C4"]
+    alone = per_epoch_values(feature, run([feature], None, {"eeg_data": DATA["eeg_data"][other], "Fs": FS,
+                                                            "ch_labels": other}))
+    np.testing.assert_array_equal(values[10], alone[10])
+    assert np.isfinite(values).all()
 
 
 def test_coherence_of_clean_epochs_at_a_non_integer_rate():
-    """At 63.93 Hz an epoch has two Bartlett windows of 511 samples, and the
-    analytic threshold counts two. The original count, from the nominal
-    length (8 * 63.93 samples), was one even with no missing samples: the
-    threshold divided by zero and every value was 0. With longer epochs the
-    same signal has positive coherence in every band with both."""
+    """At 63.93 Hz a 16 s epoch (1,022 samples) has 13 of the default windows
+    (255 samples, hop 63), as at 64 Hz, and every band has coherence in every
+    row. With the original's 8 s Bartlett windows it has two, but the nominal
+    count of the original hop rule is one, even with no missing samples: the
+    threshold divides by zero and every value is 0, as before (two with the
+    reference count)."""
     rate = 63.93
     data = make_data(seconds=300)
     data["eeg_data"] = data["eeg_data"].iloc[:round(300 * rate)]
@@ -371,19 +419,25 @@ def test_coherence_of_clean_epochs_at_a_non_integer_rate():
     assert np.isfinite(data["eeg_data"].to_numpy()).all()
 
     feature = "connectivity_coh_mean"
-    results = {}
-    for rule in NEURAL_parameters.HOP_RULES:
+    bartlett = {"connectivity.method": "bartlett-PSD", "connectivity.L_window": 8, "connectivity.n_fft": None}
+    count = connectivity_features.coherence_window_count
+    assert count(1022, rate, change()["connectivity"]) == 13 and count(1022, rate, change(**bartlett)["connectivity"]) == 2
+
+    def result(**settings):
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
-            out = generate_all_features.generate_all_features(data, feat_set=[feature], params=change(HOP_RULE=rule))
-        divide = [w for w in caught if issubclass(w.category, RuntimeWarning) and "divide by zero" in str(w.message)]
-        results[rule] = per_epoch_values(feature, out), len(divide)
-        longer = per_epoch_values(feature, run([feature], change(EPOCH_LENGTH=64, HOP_RULE=rule), data))
-        assert (longer > 0).all()
-    values, divide = results["reference"]
-    assert values.shape == (71, 4) and np.isfinite(values).all() and (values > 0).any(axis=1).all() and divide == 0
-    values, divide = results["original"]
-    assert values.shape == (71, 4) and (values == 0).all() and divide == 142  # one warning per pair per epoch
+            out = generate_all_features.generate_all_features(data, feat_set=[feature], params=change(**settings))
+        values = per_epoch_values(feature, out)
+        assert values.shape == (71, 4) and np.isfinite(values).all()
+        runtime = [w for w in caught if issubclass(w.category, RuntimeWarning)]
+        return values, len([w for w in runtime if "divide by zero" in str(w.message)]), len(runtime)
+
+    values, divide, warned = result()
+    assert (values > 0.1).all() and warned == 0
+    values, divide, warned = result(**bartlett)
+    assert (values > 0).any(axis=1).all() and warned == 0
+    values, divide, warned = result(HOP_RULE="original", **bartlett)
+    assert (values == 0).all() and divide == 142  # one warning per pair per epoch
 
 
 def test_known_default_call_fails_with_staggered_pair_gaps_until_step_5():
@@ -428,18 +482,18 @@ def test_ibi_reads_no_settings():
 
 @pytest.mark.parametrize("setting", [{"connectivity.window_type": "hann"}, {"connectivity.overlap": 50}],
                          ids=["window type", "overlap"])
-def test_connectivity_window_and_overlap_reach_bsi(setting):
-    """With the Welch PSD, the window type and the overlap each change BSI on
-    their own (compared with the Welch PSD and the other settings at their
-    defaults), as the feature function says. With the default Bartlett PSD
-    they have no effect: Bartlett means a rectangular window and no overlap."""
-    welch = change(**{"connectivity.method": "PSD"})
-    changed = change(**dict(setting, **{"connectivity.method": "PSD"}))
-    new = per_epoch_values("connectivity_BSI", run(["connectivity_BSI"], changed))
-    np.testing.assert_array_equal(new, direct("connectivity_BSI", changed))
-    assert not np.array_equal(new, per_epoch_values("connectivity_BSI", run(["connectivity_BSI"], welch)))
-    bartlett = per_epoch_values("connectivity_BSI", run(["connectivity_BSI"], change(**setting)))
-    np.testing.assert_array_equal(bartlett, per_epoch_values("connectivity_BSI", run(["connectivity_BSI"])))
+@pytest.mark.parametrize("feature", ["connectivity_BSI", "connectivity_coh_mean"])
+def test_connectivity_window_and_overlap(feature, setting):
+    """With the default Welch PSD, the window type and the overlap each change
+    BSI and coherence on their own, as the feature function says. With the
+    Bartlett PSD they have no effect: Bartlett means a rectangular window and no
+    overlap."""
+    new = per_epoch_values(feature, run([feature], change(**setting)))
+    np.testing.assert_array_equal(new, direct(feature, change(**setting)))
+    assert not np.array_equal(new, per_epoch_values(feature, run([feature])))
+    bartlett = {"connectivity.method": "bartlett-PSD"}
+    np.testing.assert_array_equal(per_epoch_values(feature, run([feature], change(**dict(setting, **bartlett)))),
+                                  per_epoch_values(feature, run([feature], change(**bartlett))))
 
 
 def test_log_linear_switch_reaches_rEEG(monkeypatch):
@@ -660,7 +714,7 @@ def test_top_level_freq_bands():
 def different_params():
     return change(EPOCH_LENGTH=32, **{"spectral.L_window": 2, "spectral.window_type": "hann", "spectral.n_fft": 2048,
                                       "amplitude.freq_bands": TWO_BANDS, "rEEG.L_window": 4,
-                                      "FD.method": "katz", "connectivity.L_window": 4,
+                                      "FD.method": "katz", "connectivity.L_window": 8,
                                       "connectivity.coherence_zero_alpha": 0.5})
 
 
@@ -714,6 +768,8 @@ BAD_PARAMS = [
     ("unknown hop rule", lambda p: dict(p, HOP_RULE="Reference"),
      r"^params\['HOP_RULE'\] must be 'reference' or 'original'; got 'Reference'$"),
     ("missing FFT length", lambda p: without(p, "spectral", "n_fft"), r"params\['spectral'\]\['n_fft'\] is missing"),
+    ("missing connectivity FFT length", lambda p: without(p, "connectivity", "n_fft"),
+     r"params\['connectivity'\]\['n_fft'\] is missing"),
     ("text for a number or None", lambda p: dict(p, spectral=dict(p["spectral"], n_fft="4096")),
      r"params\['spectral'\]\['n_fft'\] must be a number or None, not a string"),
     ("unknown", lambda p: dict(p, EPOCH_LENGHT=64),
@@ -762,11 +818,12 @@ def test_every_problem_is_named():
 @pytest.mark.parametrize("settings", [
     {"FD.method": None},  # main_fd: None means 'higuchi'
     {"spectral.n_fft": None},  # an FFT as long as the window
+    {"connectivity.n_fft": None},
     {"REMOVE_ART": False, "rEEG.APPLY_LOG_LINEAR_SCALE": True},  # 0/1 switches
     {"EPOCH_LENGTH": 32.5, "EPOCH_OVERLAP": np.int64(25), "spectral.SEF": np.float32(0.9)},
     {"spectral.freq_bands": ((0.5, 4), (4, 30)), "amplitude.freq_bands": np.array(TWO_BANDS)},
     {"rEEG.freq_bands": []},
-], ids=["FD method None", "spectral n_fft None", "switches as True/False", "int, float and numpy numbers", "tuples and arrays",
+], ids=["FD method None", "spectral n_fft None", "connectivity n_fft None", "switches as True/False", "int, float and numpy numbers", "tuples and arrays",
         "empty band list"])
 def test_values_of_the_right_kind_are_accepted(settings):
     NEURAL_parameters.check_parameters(change(**settings))

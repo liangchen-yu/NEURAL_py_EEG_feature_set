@@ -246,18 +246,20 @@ def test_the_unused_copy_keeps_the_original_hop():
 
 def test_default_hops_at_whole_number_rates_are_the_original_ones():
     """The ordinary epochs, the spectral windows and the range windows: the
-    default lengths and overlaps have the same hop by both rules. Not the
-    Bartlett windows: the original ones overlap by one sample."""
+    default lengths and overlaps have the same hop by both rules, and so have
+    the connectivity windows. Not the original's 8 s Bartlett windows, which
+    overlap by one sample."""
     params = P.NEURAL_parameters()
     reeg, spectral, connectivity = params["rEEG"], params["spectral"], params["connectivity"]
     for rate in range(64, 1025):
         for overlap, length, window, psd, of in (
                 (params["EPOCH_OVERLAP"], params["EPOCH_LENGTH"], "rect", None, "epoch"),
                 (spectral["overlap"], spectral["L_window"], spectral["window_type"], 1, "spectral"),
+                (connectivity["overlap"], connectivity["L_window"], connectivity["window_type"], 1, "spectral"),
                 (reeg["overlap"], reeg["L_window"], reeg["window_type"], None, "range")):
             size = int(length * rate)
             assert utils.hop_length(size, overlap, of, window) == original_hop(size, overlap, psd, window)
-        size = int(connectivity["L_window"] * rate)
+        size = int(8 * rate)
         assert utils.hop_length(size, 0, "spectral") == size == original_hop(size, 0, 1) + 1
 
 
@@ -287,8 +289,12 @@ SPECTRAL_AT_63_93_HZ = {
     "spectral_entropy": [0.961581936471911, 0.9919098145542569, 0.9856706241662978, 0.990841616844499],
     "spectral_edge_frequency": [27.021194458007812],
 }
-# Its connectivity features with NEURAL's current windows (Bartlett PSD, 8 s, FFT
-# as long as the window, analytic threshold): summaries of the same input.
+# The original NEURAL's connectivity windows (tests/test_connectivity_windows.py
+# has the values at the defaults).
+BARTLETT = dict(connectivity__method="bartlett-PSD", connectivity__L_window=8, connectivity__n_fft=None)
+BARTLETT_GROUP = dict(method="bartlett-PSD", L_window=8, n_fft=None)
+# Its connectivity features with these windows (Bartlett PSD, 8 s, FFT as long as
+# the window, analytic threshold): summaries of the same input.
 CONNECTIVITY = {
     64: {
         "connectivity_BSI": [0.22782657879903667, 0.22586628801520592, 0.21125990517583085, 0.22377506140824568],
@@ -316,9 +322,9 @@ def test_spectral_features_at_63_93_hz(feature):
 @pytest.mark.parametrize("feature", ["connectivity_BSI", "connectivity_coh_mean"])
 def test_connectivity_features(rate, feature):
     expected = CONNECTIVITY[rate][feature]
-    new = run([feature], None, rate)[4].to_numpy(dtype=float)[0]
+    new = run([feature], settings(**BARTLETT), rate)[4].to_numpy(dtype=float)[0]
     np.testing.assert_allclose(new, expected, rtol=neural_outputs.RTOL, atol=neural_outputs.ATOL)
-    old = run([feature], settings(HOP_RULE="original"), rate)[4].to_numpy(dtype=float)[0]
+    old = run([feature], settings(HOP_RULE="original", **BARTLETT), rate)[4].to_numpy(dtype=float)[0]
     assert not np.allclose(old, expected, rtol=1e-3, atol=0)
 
 
@@ -352,39 +358,92 @@ def coherence(x1, x2, rate, **changes):
                                                   (64, 24, 3), (127.99, 40, 5)])
 def test_the_threshold_follows_the_count(rate, seconds, count):
     """1 - alpha ** (1 / (count - 1)): the mean of the coherence with the bins
-    below it set to 0, written out. At 63.93 Hz the nominal count (the
-    original's) is one less."""
+    below it set to 0, written out, for the original's 8 s Bartlett windows. At
+    63.93 Hz the nominal count (the original's) is one less."""
     n = math.floor(seconds * rate)
     rng = np.random.default_rng(8)
     shared = rng.normal(size=n)
     x1, x2 = shared + rng.normal(size=n), shared + rng.normal(size=n)
-    group = P.NEURAL_parameters()["connectivity"]
+    group = dict(P.NEURAL_parameters()["connectivity"], **BARTLETT_GROUP)
     assert connectivity_features.coherence_window_count(n, rate, group) == count
     assert math.floor(n / (8 * rate)) == count - (rate != 64)
     c = connectivity_features.gen_coherence(x1, x2, rate, group)[0].copy()
     c[c < 1 - 0.05 ** (1 / (count - 1))] = 0
     size = math.floor(8 * rate)
     expected = [c[spectral_features.band_bins(low, high, size, rate)].mean() for low, high in group["freq_bands"]]
-    np.testing.assert_allclose(coherence(x1, x2, rate), expected, rtol=1e-12, atol=0)
+    np.testing.assert_allclose(coherence(x1, x2, rate, **BARTLETT_GROUP), expected, rtol=1e-12, atol=0)
 
 
+@pytest.mark.parametrize("group", [{}, BARTLETT_GROUP], ids=["default", "Bartlett 8 s"])
 @pytest.mark.parametrize("rate", [64, 63.93, 256])
-def test_fewer_than_two_windows_give_nan_without_warnings(rate):
+def test_fewer_than_two_windows_give_nan_without_warnings(rate, group):
     """As in the reference package (connectivity.py, lines 106-107)."""
-    size = math.floor(8 * rate)
-    x1, x2 = np.random.default_rng(9).normal(size=(2, 2 * size))
-    assert np.isfinite(coherence(x1, x2, rate)).all()
-    for n in (2 * size - 1, size, size - 1):
-        assert np.isnan(coherence(x1[:n], x2[:n], rate)).all()
+    size = math.floor(8 * rate) if group else math.floor(4 * rate)
+    hop = size if group else {256: 64, 255: 63, 1024: 256}[size]
+    x1, x2 = np.random.default_rng(9).normal(size=(2, size + hop))
+    assert np.isfinite(coherence(x1, x2, rate, **group)).all()
+    for n in (size + hop - 1, size, size - 1):
+        assert np.isnan(coherence(x1[:n], x2[:n], rate, **group)).all()
 
 
 @pytest.mark.parametrize("missing", [1, 100, 600])
 def test_the_shorter_channel_counts(missing):
     """NaN samples are removed from each channel (until step 5): the order of
-    the two channels does not matter."""
+    the two channels does not matter. (Bartlett windows: two in one channel and
+    one in the other.)"""
     x1, x2 = np.random.default_rng(10).normal(size=(2, 1024))
     x2[300:300 + missing] = np.nan
+    assert np.isnan(coherence(x1, x2, 64, **BARTLETT_GROUP)).all()
+    assert np.isnan(coherence(x2, x1, 64, **BARTLETT_GROUP)).all()
+
+
+@pytest.mark.parametrize("missing, windows", [(1, 12), (64, 12), (65, 11), (600, 3), (650, 2)])
+def test_unequal_default_windows_fail_until_step_5(missing, windows):
+    """With the default windows (13 in 16 s), numpy cannot multiply the two
+    channels' spectra; with one window left in a channel it broadcasts them, and
+    the pair is NaN."""
+    x1, x2 = np.random.default_rng(10).normal(size=(2, 1024))
+    x2[300:300 + missing] = np.nan
+    for a, b in ((x1, x2), (x2, x1)):
+        with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
+            coherence(a, b, 64)
+        assert "(%d,2049)" % windows in str(raised.value.__context__)
+    x2[300:1005] = np.nan  # 319 samples left: one window
     assert np.isnan(coherence(x1, x2, 64)).all() and np.isnan(coherence(x2, x1, 64)).all()
+
+
+@pytest.mark.parametrize("rate, spare", [(64, 0), (64.1, 1), (63.5, 6), (63.93, 11), (99.9, 11), (127.99, 12)])
+def test_equal_counts_of_shifted_windows_until_step_5(rate, spare):
+    """Where a 16 s epoch has samples to spare, losing that many in one channel
+    leaves both with 13 windows, which no longer line up after the gap: coherence
+    has a value (the reference package leaves the pair out). So do gaps of the
+    same length at different places. One sample more, and it fails."""
+    x1, x2 = np.random.default_rng(11).normal(size=(2, math.floor(16 * rate)))
+    clean, short = coherence(x1, x2, rate), x2.copy()
+    if spare:
+        short[300:300 + spare] = np.nan
+        assert np.isfinite(coherence(x1, short, rate)).all() and (coherence(x1, short, rate) != clean).any()
+    short[300:301 + spare] = np.nan
+    with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean"):
+        coherence(x1, short, rate)
+    x1[600:601 + spare] = np.nan
+    assert np.isfinite(coherence(x1, short, rate)).all()
+
+
+@pytest.mark.parametrize("kind", [np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64, np.float64])
+def test_the_count_of_numpy_numbers(kind):
+    """n - size wraps in an unsigned NumPy type (np.uint16(511) - 512 is 65535,
+    a count of 128): converted to Python ints first."""
+    group = dict(P.NEURAL_parameters()["connectivity"], **BARTLETT_GROUP)
+    default = P.NEURAL_parameters()["connectivity"]
+    for n in (0, 1, 255, 256, 319, 320, 511, 512, 1023, 1024, 32767):
+        for settings_ in (group, default):
+            expected = connectivity_features.coherence_window_count(n, 64, settings_)
+            found = connectivity_features.coherence_window_count(kind(n), 64, settings_)
+            assert found == expected and type(found) is type(expected) is int
+            as_array = connectivity_features.coherence_window_count(np.array(kind(n)), kind(64), settings_)
+            assert as_array == expected and type(as_array) is int
+    assert connectivity_features.coherence_window_count(kind(511), 64, group) == 0
 
 
 def test_a_pair_without_enough_windows_does_not_hide_the_others():
@@ -394,7 +453,7 @@ def test_a_pair_without_enough_windows_does_not_hide_the_others():
     group = P.NEURAL_parameters()["connectivity"]
     others = [c for c in inputs.CHANNELS if c not in ("C3_O1", "C4_O2")]
     keep = [inputs.CHANNELS.index(c) for c in others]
-    x[inputs.CHANNELS.index("C4_O2"), 5] = np.nan
+    x[[inputs.CHANNELS.index(c) for c in ("C3_O1", "C4_O2")], 319:] = np.nan  # one window of 256 samples left
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", DeprecationWarning)
         new = connectivity_features.main_connectivity(x, 64, "connectivity_coh_mean", labels, copy.deepcopy(group))
@@ -600,12 +659,16 @@ def test_the_limits_themselves_are_accepted(group, overlap):
     ("spectral__overlap", -50, "spectral_diff", "accepted"),
     ("spectral__overlap", 100, "spectral_diff", "not found"),
     ("spectral__L_window", 0, "spectral_flatness", "not found"),
-    ("connectivity__overlap", 100, "connectivity_coh_mean", "accepted"),
+    ("connectivity__overlap", 100, "connectivity_coh_mean", "accepted, Bartlett"),
+    ("connectivity__overlap", 100, "connectivity_coh_mean", "not found"),
     ("connectivity__L_window", 0, "connectivity_BSI", "not found"),
     ("rEEG__L_window", 0, "rEEG_median", "ZeroDivision")])
 def test_the_original_rule_checks_no_more_than_before(key, value, feature, outcome):
     """As before the change (Bartlett does not read the connectivity overlap)."""
     params = settings(**{key: value, "HOP_RULE": "original"})
+    if outcome == "accepted, Bartlett":
+        changed(params, BARTLETT)
+        outcome = "accepted"
     x = inputs.make_input("64 Hz")[0][:130 * 64, :2]
     if outcome == "accepted":
         assert np.isfinite(run([feature], params, 64, x)[4].to_numpy(dtype=float)).all()

@@ -431,21 +431,19 @@ def test_spectral_diff_needs_two_windows(n, single):
 
 
 def test_connectivity_does_not_read_the_spectral_windows():
-    """Its own settings have no FFT length yet (3f): the FFT is as long as its
-    8 s window, whatever the spectral settings are."""
-    assert "n_fft" not in NEURAL_parameters.NEURAL_parameters()["connectivity"]
+    """It has its own windows and FFT length (tests/test_connectivity_windows.py),
+    whatever the spectral settings are."""
     features = ["connectivity_BSI", "connectivity_coh_mean"]
     default = run(features, n=64 * 64)
     other = run(features, params_with(L_window=2, window_type="hamm", overlap=50, n_fft=None), n=64 * 64)
     np.testing.assert_array_equal(default[3].to_numpy(dtype=float), other[3].to_numpy(dtype=float))
     group = NEURAL_parameters.NEURAL_parameters()["connectivity"]
-    assert connectivity_features.gen_cross_spectrum(EPOCH, EPOCH[::-1].copy(), 64, group)[1] == 512
-    assert connectivity_features._coherence(EPOCH, EPOCH[::-1].copy(), 64, group)[5] == 512
+    assert connectivity_features.gen_cross_spectrum(EPOCH, EPOCH[::-1].copy(), 64, group)[1] == 4096
+    assert connectivity_features._coherence(EPOCH, EPOCH[::-1].copy(), 64, group)[5] == 4096
 
 
 def test_both_coherence_spectra_use_the_same_fft_length():
-    """gen_spectrum and gen_cross_spectrum read 'n_fft' alike, so a coherence
-    with one is consistent (the connectivity settings get theirs in 3f)."""
+    """gen_spectrum and gen_cross_spectrum read 'n_fft' alike."""
     group = copy.deepcopy(NEURAL_parameters.NEURAL_parameters()["connectivity"])
     group["n_fft"] = 1024
     c, pxx, pyy, f_scale, fp, Nfreq = connectivity_features._coherence(EPOCH, EPOCH.copy(), 64, group)

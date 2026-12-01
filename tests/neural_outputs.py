@@ -121,6 +121,7 @@ def original_settings():
     params['connectivity']['L_window'] = 8
     params['connectivity']['overlap'] = 75
     params['connectivity']['window_type'] = 'hamm'
+    params['connectivity']['n_fft'] = None  # a setting this repository added, as the spectral one
     params['connectivity']['coherence_zero_level'] = 'analytic'
     params['connectivity']['coherence_zero_alpha'] = 0.05
     params['connectivity']['coherence_surr_iter'] = 500

@@ -107,17 +107,25 @@ def check_fft_length(feat_name, params_st, Fs):
     spectral_relative_power and the features made from a periodogram use no
     windows. A missing 'n_fft' is None. generate_all_features and
     main_spectral call it before any spectrum is computed."""
-    n_fft = _fft_length(params_st.get("n_fft"), "params['spectral']['n_fft']")
-    if n_fft is None:
+    check_group_fft_length(feat_name, params_st, "spectral", uses_windows(feat_name, params_st), Fs)
+
+
+def check_group_fft_length(feat_name, params_st, group, windowed, Fs):
+    """check_fft_length for the settings of a group (params_st: params[group],
+    'spectral' or 'connectivity'): windowed is True if feat_name uses windows."""
+    name = "params['%s']" % group
+    n_fft = _fft_length(params_st.get("n_fft"), name + "['n_fft']")
+    if n_fft is None or not windowed:
         return
-    windowed = uses_windows(feat_name, params_st)
     # floor(L_window * Fs) > n_fft, without a floor of NaN
     L_window, Fs = NEURAL_parameters.plain_number(params_st["L_window"]), NEURAL_parameters.plain_number(Fs)
-    if windowed and L_window * Fs >= n_fft + 1:
+    samples = L_window * Fs
+    if samples >= n_fft + 1:
         raise ValueError(
-            "params['spectral']['n_fft'] must be at least the window length in samples (for %s); got %r, but a "
-            "window of params['spectral']['L_window'] = %g s has %d samples at %g Hz"
-            % (feat_name, params_st["n_fft"], L_window, math.floor(L_window * Fs), Fs))
+            "%s['n_fft'] must be at least the window length in samples (for %s); got %r, but a "
+            "window of %s['L_window'] = %g s has %s samples at %g Hz"
+            % (name, feat_name, params_st["n_fft"], name, L_window,
+               math.floor(samples) if math.isfinite(samples) else samples, Fs))
 
 
 # noinspection SpellCheckingInspection

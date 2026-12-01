@@ -90,9 +90,9 @@ All default parameters are set in the function `NEURAL_parameters()` in the file
 ```
 `params` is not changed by the call; a missing, unknown or mistyped setting raises
 `ValueError` naming it. The defaults are those of the original NEURAL (commit 78c9425), except
-those changed so far in step 3 of the changes to match neural_eeg_features 0.6.1 (16 s epochs
-with 75 % overlap; 4 s Blackman-Harris spectral windows with 75 % overlap and a 4096-point FFT;
-the hops between windows, `params['HOP_RULE']`; and rEEG); the repository's README shows how to
+those changed in step 3 of the changes to match neural_eeg_features 0.6.1 (16 s epochs
+with 75 % overlap; 4 s Blackman-Harris spectral and connectivity windows with 75 % overlap and a
+4096-point FFT, with the Welch PSD; the hops between windows, `params['HOP_RULE']`; and rEEG); the repository's README shows how to
 restore the original settings, and what `generate_all_features` reads from `params`.
 
 

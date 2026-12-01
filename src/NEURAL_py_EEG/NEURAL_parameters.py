@@ -67,12 +67,12 @@ def check_requested_features(feat_names):
 
 
 # Settings whose value may also be None: main_fd reads a None FD 'method' as
-# 'higuchi'; the rEEG window settings and the spectral FFT length (see below).
+# 'higuchi'; the rEEG window settings and the FFT lengths (see below).
 MAY_BE_NONE = {("FD", "method"),
                # None for both: rEEG on the ordinary epochs (the original NEURAL)
                ("rEEG", "EPOCH_LENGTH"), ("rEEG", "EPOCH_OVERLAP"),
                # None: an FFT as long as the window (the original NEURAL)
-               ("spectral", "n_fft")}
+               ("spectral", "n_fft"), ("connectivity", "n_fft")}
 # 0/1 switches, which may also be given as True / False.
 SWITCHES = {("REMOVE_ART",), ("rEEG", "APPLY_LOG_LINEAR_SCALE")}
 
@@ -89,8 +89,10 @@ def check_parameters(params):
     the name of a window type, or an overlap of 150 %) are checked, if at all,
     by the functions that use them (the ordinary epochs and rEEG's windows:
     generate_all_features.check_epoch_settings and check_reeg_window_settings;
-    the spectral and connectivity windows: check_windows; the spectral FFT
-    length: spectral_features.check_fft_length; the hop rule: check_hop_rule).
+    the spectral and connectivity windows: check_windows; their FFT lengths:
+    spectral_features.check_fft_length and
+    connectivity_features.check_connectivity_fft_length; the hop rule:
+    check_hop_rule).
 
     generate_all_features calls this on the params it is given, so a mistyped
     or missing setting is reported before any feature is computed instead of
@@ -426,16 +428,25 @@ def NEURAL_parameters():
     ---------------------------------------------------------------------
     '''
 
-    # how to estimate the cross spectrum for the coherence function:
+    # how to estimate the spectra of 'connectivity_BSI' and 'connectivity_coh_mean', and the
+    # cross spectrum of the coherence:
     # 1) PSD: estimate power spectral density (e.g. Welch periodogram)
     # 2) bartlett-PSD: Welch periodogram with 0% overlap and rectangular window
-    #    (necessary if using the analytic assessment of zero coherence, see below)
-    params['connectivity']['method'] = 'bartlett-PSD'
+    # The analytic coherence threshold (see below) works with both. (The original NEURAL used it
+    # only with bartlett-PSD, and switched to that.)
+    # These settings are those of neural_eeg_features 0.6.1 (ConnectivityConfig.method,
+    # window_seconds, overlap_percent, window and n_fft). The original NEURAL: 'bartlett-PSD', 8,
+    # 75, 'hamm' (the overlap and the window type have no effect with 'bartlett-PSD') and an FFT
+    # as long as the window (n_fft None).
+    params['connectivity']['method'] = 'PSD'
 
     params['connectivity']['freq_bands'] = params['FREQ_BANDS']
-    params['connectivity']['L_window'] = 8  # PSD window in seconds
+    params['connectivity']['L_window'] = 4  # PSD window in seconds
     params['connectivity']['overlap'] = 75  # PSD window percentage overlap
-    params['connectivity']['window_type'] = 'hamm'  # PSD window type
+    params['connectivity']['window_type'] = 'blackmanharris'  # PSD window type
+    # FFT length in samples, as params['spectral']['n_fft']
+    # (connectivity_features.check_connectivity_fft_length)
+    params['connectivity']['n_fft'] = 4096
 
     # find lower coherence limit using either either a surrogate-data
     # approach [1] or an analytic threshold [2]

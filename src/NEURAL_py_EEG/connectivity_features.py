@@ -29,12 +29,31 @@ def mat_percentile(x, q):
 def check_connectivity_windows(feat_name, params_st, Fs):
     """Raise ValueError naming params['connectivity']['L_window'] or ['overlap']
     unless the windows are usable (NEURAL_parameters.check_windows), for the
-    features that use them: connectivity_coh_mean, and connectivity_BSI unless
-    'method' is 'periodogram'. generate_all_features and main_connectivity
-    call it before any spectrum is computed."""
-    if feat_name == "connectivity_coh_mean" or (feat_name == "connectivity_BSI"
-                                                and params_st["method"].lower() != "periodogram"):
+    features that use them (uses_windows). generate_all_features and
+    main_connectivity call it before any spectrum is computed."""
+    if uses_windows(feat_name, params_st):
         NEURAL_parameters.check_windows(params_st, "connectivity", Fs)
+
+
+def uses_windows(feat_name, params_st):
+    """True if the connectivity feature feat_name is made from windows:
+    connectivity_coh_mean, and connectivity_BSI unless 'method' is
+    'periodogram' (connectivity_corr never is)."""
+    return feat_name == "connectivity_coh_mean" or (feat_name == "connectivity_BSI"
+                                                    and params_st["method"].lower() != "periodogram")
+
+
+def check_connectivity_fft_length(feat_name, params_st, Fs):
+    """Raise ValueError naming params['connectivity']['n_fft'] unless it can be
+    used for the connectivity feature feat_name, with the limits of
+    neural_eeg_features 0.6.1 (config._fft_size and spectral.stft), as
+    spectral_features.check_fft_length: None (an FFT as long as the window, the
+    original NEURAL) or a whole number of at least 2 and, for the features that
+    use windows, at least the window length in samples. A missing 'n_fft' is
+    None. generate_all_features and main_connectivity call it before any
+    spectrum is computed."""
+    spectral_features.check_group_fft_length(feat_name, params_st, "connectivity",
+                                             uses_windows(feat_name, params_st), Fs)
 
 
 def coherence_window_count(n, Fs, params_st):
@@ -42,7 +61,9 @@ def coherence_window_count(n, Fs, params_st):
     coherence, as neural_eeg_features 0.6.1 counts them for its analytic
     threshold (connectivity.coherence_spectrum, lines 103-105). It is that of
     gen_STFT with the reference hop rule, except that a signal shorter than
-    the window counts 0 or less (gen_STFT repeats it to fill one window)."""
+    the window counts 0 or less (gen_STFT repeats it to fill one window). n is
+    converted to a Python int: n - size would wrap in an unsigned NumPy type."""
+    n = int(NEURAL_parameters.plain_number(n))
     size = int(NEURAL_parameters.plain_number(params_st["L_window"]) * NEURAL_parameters.plain_number(Fs))
     overlap = 0 if params_st["method"].lower() == "bartlett-psd" else params_st["overlap"]
     return (n - size) // utils.hop_length(size, overlap, "spectral") + 1
@@ -89,9 +110,7 @@ def gen_cross_spectrum(x, y, Fs, param_st):
     # ---------------------------------------------------------------------
     # Welch cross - PSD
     # ---------------------------------------------------------------------
-    # (an 'n_fft' in param_st is used here as in gen_spectrum; the connectivity
-    # settings have none, so the FFT is as long as the window; the hop rule
-    # likewise)
+    # (the FFT length 'n_fft' and the hop rule as in gen_spectrum)
     hop_rule = NEURAL_parameters.hop_rule(param_st)
     S_x, Nfreq, f_scale, win_epoch = spectral_features.gen_STFT(
         x, L_window, window_type, overlap, Fs, 1, n_fft=param_st.get("n_fft"), hop_rule=hop_rule
@@ -348,6 +367,13 @@ def connectivity_coh(
     ---------------------------------------------------------------------
      coherence (using Welch's PSD)
     ---------------------------------------------------------------------
+    With the 'analytic' threshold, coherence below 1 - alpha ** (1 / (L - 1)) is
+    set to 0, L being the number of windows, for the Welch and the Bartlett PSD
+    alike (coherence_window_count, as neural_eeg_features 0.6.1). With
+    params['HOP_RULE'] = 'original', L is the original NEURAL's nominal number,
+    floor(samples / (Fs * L_window)), for either PSD. The original used the
+    analytic threshold only with the Bartlett PSD, to which it switched from
+    the Welch PSD.
 
     :param x:
     :param Fs:
@@ -363,8 +389,8 @@ def connectivity_coh(
     params_st, Fs = NEURAL_parameters.plain_settings(params_st), NEURAL_parameters.plain_number(Fs)
 
     # check to see if using the right PSD estimate
-    # (only 'PSD' or 'bartlett-PSD' allowed)
-    if params_st["method"] == "periodogram" or params_st["method"] == "robust-PSD":
+    # (only 'PSD' or 'bartlett-PSD' allowed; upper or lower case, as in gen_spectrum)
+    if params_st["method"].lower() in ("periodogram", "robust-psd"):
         print("----------- -WARNING- ------------\n")
         print("Must use averaging PSD estimate (e.g. Welch PSD) for coherence.\n")
         print('To do so, set: feat_params_st.connectivity.method="PSD"\n')
@@ -387,25 +413,6 @@ def connectivity_coh(
 
             params_st["method"] = "PSD"
         print("------------------------------------------------------------------")
-
-    if (
-        params_st["coherence_zero_level"].lower() == "analytic"
-        and params_st["method"] != "bartlett-PSD"
-    ):
-
-        # check if PSD method is Bartlett or not:
-        print("----------- -WARNING- ------------\n")
-        print("If want to use the analytic zero-level threshold for\n")
-        print("coherence (Halliday et al. 1995) then need to use Barlett PSD.\n")
-        print("To do so, set: feat_params_st.connectivity.method='bartlett-PSD'\n")
-        print("in 'NEURAL_parameters.py' file.\n")
-        warnings.warn(
-            ["Forcing PSD method for connectivity analysis to Bartlett PSD"],
-            DeprecationWarning,
-        )
-        print("----------------------------------\n")
-
-        params_st["method"] = "bartlett-PSD"
 
     # PSD and x-PSD
     dum, N_pairs = ipairs.shape
@@ -469,7 +476,7 @@ def connectivity_coh(
             # or if using an analytic method
             # ---------------------------------------------------------------------
             if NEURAL_parameters.hop_rule(params_st) == "original":
-                # number of segments(no overlap with Bartlett PSD)
+                # the nominal number of segments (no overlap), whatever the PSD
                 L = np.floor(len(x1) / (Fs * params_st["L_window"]))
 
                 coh_threshold = 1 - (params_st["coherence_zero_alpha"]) ** (1 / (L - 1))
@@ -792,6 +799,7 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None):
     if "connectivity" in params:
         params = NEURAL_parameters.group_settings(params, "connectivity")
     check_connectivity_windows(feat_name, params, Fs)
+    check_connectivity_fft_length(feat_name, params, Fs)
 
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
 

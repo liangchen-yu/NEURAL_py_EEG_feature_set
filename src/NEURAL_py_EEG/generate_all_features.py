@@ -347,10 +347,12 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          feature is requested) raise ValueError naming the setting;
                          so do, with the reference hop rule, unusable spectral and
                          connectivity windows (NEURAL_parameters.check_windows), and a
-                         spectral FFT length shorter than the windows
-                         (spectral_features.check_fft_length, when a spectral feature
-                         that uses them is requested: with the defaults, at sampling
-                         rates of 1024.25 Hz or more; None or a longer n_fft works).
+                         spectral or connectivity FFT length shorter than the windows
+                         (spectral_features.check_fft_length and
+                         connectivity_features.check_connectivity_fft_length, when a
+                         feature that uses them is requested: with the defaults, at
+                         sampling rates of 1024.25 Hz or more; None or a longer n_fft
+                         works).
                          params['FEATURE_SET_ALL'] is the feature set when feat_set
                          is None; a given feat_set decides both the features computed
                          and the columns (FEATURE_SET_ALL then only orders them, see
@@ -479,6 +481,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
         elif feat_group == "connectivity":
             connectivity_features.check_connectivity_windows(
                 feat_name, NEURAL_parameters.group_settings(params, "connectivity"), Fs)
+            connectivity_features.check_connectivity_fft_length(feat_name, params["connectivity"], Fs)
 
     # The rEEG features need one of rEEG's own windows (as neural_eeg_features
     # 0.6.1, which checks this first: at least 128 s with the defaults), and

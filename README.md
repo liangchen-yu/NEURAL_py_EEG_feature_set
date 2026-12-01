@@ -128,16 +128,20 @@ or `EEG_DATA_DIR_CSV` (the sampling rate after preprocessing is the `Fs_new` arg
 `preprocessing_EEG.main_preprocessing`, default 64 Hz; the montage is that of
 `utils.set_bi_montage`).
 
-Step 3 of the changes to match neural_eeg_features 0.6.1 changes several defaults of the
+Step 3 of the changes to match neural_eeg_features 0.6.1 changed several defaults of the
 original NEURAL (commit 78c9425) to that package's (see
-`docs/CHANGES_vs_neural_eeg_features_0.6.1.md`). So far: the ordinary epochs are 16 s with
+`docs/CHANGES_vs_neural_eeg_features_0.6.1.md`): the ordinary epochs are 16 s with
 75 % overlap, one every 4 s (`params['EPOCH_LENGTH']` and `['EPOCH_OVERLAP']`; before: 64 s
 with 50 %), so features other than rEEG and IBI need at least 16 s; the spectral windows are
 4 s Blackman-Harris windows with 75 % overlap, padded with zeros to a 4096-point FFT
 (`params['spectral']['L_window']`, `['window_type']`, `['overlap']` and `['n_fft']`; before: 2 s
 Hamming, 50 % and an FFT as long as the window, `n_fft = None`), for `spectral_flatness`,
 `spectral_entropy`, `spectral_edge_frequency` and `spectral_diff` (the two power features use
-the periodogram of the whole epoch, as before); and rEEG has one band,
+the periodogram of the whole epoch, as before); the connectivity windows are the same, with the
+Welch PSD (`params['connectivity']['method'] = 'PSD'`, `['L_window']`, `['window_type']`, `['overlap']`
+and `['n_fft']`; before: the Bartlett PSD of 8 s windows, with an FFT as long as the window, `n_fft = None`),
+for `connectivity_BSI` and `connectivity_coh_mean`, whose analytic threshold uses the 13 windows of a 16 s
+epoch (0.22); and rEEG has one band,
 1-20 Hz, and its own 128 s windows with 50 % overlap (`params['rEEG']['freq_bands']`, `['EPOCH_LENGTH']` and
 `['EPOCH_OVERLAP']`); each of its values is in the row of `feats_median_ch` and
 `feats_per_epochs` of the ordinary epoch that starts with its window or, if none starts there,
@@ -149,48 +153,52 @@ all that of the last complete ordinary epoch (192 s with one 192 s epoch: the wi
 and `EPOCH_OVERLAP` from 0 to 99 %; rEEG's `EPOCH_LENGTH` must be above 0 s and its
 `EPOCH_OVERLAP` from 0 to 99 %, or both `None`, and its `overlap` (of the 2 s range windows)
 from 0 to 99 %; otherwise `ValueError` names the setting (rEEG's are checked when an rEEG
-feature is requested, the others always). `n_fft` must be `None` or a whole number of
-at least 2 and, only for the features that use a window (those four; with the method
-`'periodogram'`, only `spectral_diff`), at least the window length in samples; otherwise
-`ValueError` names it. With the default 4096 that
-limits the four windowed spectral features, and so a default call, to rates below 1024.25 Hz; use
-`None` or a longer `n_fft` above. The other changes are to come (the connectivity windows).
+feature is requested, the others always). The spectral and the connectivity `n_fft` must be `None` or a
+whole number of at least 2 and, only for the features that use a window (those four; with the method
+`'periodogram'`, only `spectral_diff`; and of the connectivity features, coherence, and BSI unless its
+method is `'periodogram'`), at least the window length in samples; otherwise
+`ValueError` names it. With the default 4096 that limits the four windowed spectral features, BSI and
+coherence, and so a default call, to rates below 1024.25 Hz; use `None` or a longer `n_fft` above.
 
 The hop between windows follows neural_eeg_features 0.6.1 for every kind of window
 (`params['HOP_RULE'] = 'reference'`): the ordinary epochs, the spectral and connectivity windows
-and rEEG's range windows. `'original'` gives the original NEURAL's hops, which differ for the
+and rEEG's range windows. `'original'` gives the original NEURAL's hops, which differ for
 Bartlett windows (by one sample), at some non-integer sampling rates (a 4 s window at 63.93 Hz:
 64 samples instead of 63) and at some overlaps. The rule also sets the number of windows in the
-analytic coherence threshold: the actual number, or the original's nominal one. With `'reference'`
+analytic coherence threshold (which works with the Welch and the Bartlett PSD): the actual number,
+or the original's nominal one. With `'reference'`
 the spectral, connectivity and rEEG windows must be at least two samples long and overlap by 0 to
 99 %; otherwise `ValueError` names the setting. Any other rule raises `ValueError`.
 
-Two effects of the 16 s epochs are temporary. Until the connectivity windows change in step 3f,
-the default `connectivity_coh_mean` is unreliable: an epoch has just two 8 s Bartlett windows, so
-its threshold is 0.95, and a pair is NaN where missing samples leave it fewer than two complete
-windows. At 64 Hz one missing sample is enough; at 64.1 Hz losing one sample still leaves two. Until the missing-data rules change in step 5, a gap
-that fills an epoch in one channel can make a default call fail (with three or more channels;
-with two, such an epoch is skipped). Staggered gaps can also cause
-a failure. At 64 Hz, gaps at 40–48 s and 48–56 s in opposite channels of a pair left each
+One effect is temporary, until the missing-data rules change in step 5: gaps in single channels can make
+connectivity, and so a default call, fail. Missing samples are removed from each channel separately, so
+those of a pair can have different numbers of 4 s windows, and then `connectivity_coh_mean` fails
+(`Feature function not found`): at 64 Hz one missing sample in one channel of a pair is enough (12 windows and
+13); at 64.1 Hz losing one leaves both 13. A gap that fills an epoch in one channel also makes BSI and
+correlation fail (with three or more channels; with two, such an epoch is skipped). Staggered gaps
+can also cause a failure: at 64 Hz, gaps at 40–48 s and 48–56 s in opposite channels of a pair left each
 channel with data but no shared samples in the epoch starting at 40 s. With two other channels
 clean, the epoch passed the missing-data check and `connectivity_corr` failed in `hilbert`.
-The same call succeeded at 64 s / 50 % overlap. Artefact removal marks the same samples in
-every retained channel, so it does not create these staggered gaps.
+The same call succeeded at 64 s / 50 % overlap. BSI and coherence with missing samples can also differ
+from neural_eeg_features 0.6.1, which leaves such a pair out.
+Artefact removal marks the same samples in every retained channel, so it does not create these gaps.
 
 Across two timing runs on eight channels at 64 Hz, the 19 non-IBI features took 3.8–4.2 times
 as long as at the original settings for 300 s of data, and 3.4–4.6 times as long for 60 min
 (with two later measurements), with the 16 s epochs alone. With the spectral windows as well, they
-take 4.4 times as long for 300 s (single runs 3.9–5.3) and 4.0 times for 60 min.
-The paired timings are in sections 8 and 9 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
+took 4.4 times as long for 300 s (single runs 3.9–5.3) and 4.0 times for 60 min. With all the defaults
+(the connectivity windows too) they take 4.7 times as long for 300 s (4.4 times without the connectivity
+windows, in the same runs) and 4.1 times for 60 min (3.8).
+The paired timings are in sections 8, 9 and 11 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
 These lines restore the original values of the
-settings step 3 changes (each change of step 3 adds its settings here):
+settings that step 3 changed:
 ```
   params = NEURAL_parameters.NEURAL_parameters()
   params['EPOCH_LENGTH'], params['EPOCH_OVERLAP'] = 64, 50
   params['HOP_RULE'] = 'original'
   params['spectral'].update(L_window=2, overlap=50, window_type='hamm', n_fft=None)
-  params['connectivity'].update(method='bartlett-PSD', L_window=8, overlap=75, window_type='hamm')
+  params['connectivity'].update(method='bartlett-PSD', L_window=8, overlap=75, window_type='hamm', n_fft=None)
   # rEEG: the four common bands, on the ordinary epochs
   params['rEEG'].update(freq_bands=[[0.5, 4], [4, 7], [7, 13], [13, 30]], EPOCH_LENGTH=None, EPOCH_OVERLAP=None)
 ```
@@ -423,8 +431,10 @@ No default parameter was changed. Results differ from the original only:
   128 s windows with 50 % overlap; the rEEG features need at least 128 s) and the epochs (16 s
   with 75 % overlap instead of 64 s with 50 %; the features other than rEEG and IBI need at
   least 16 s) and the spectral windows (4 s Blackman-Harris with 75 % overlap and a 4096-point FFT
-  instead of 2 s Hamming with 50 %; for the four windowed spectral features) and the hops between
-  windows and the window count of the coherence threshold (`params['HOP_RULE']`), and epoch lengths,
+  instead of 2 s Hamming with 50 %; for the four windowed spectral features), the hops between
+  windows and the window count of the coherence threshold (`params['HOP_RULE']`) and the
+  connectivity windows (Welch PSD of 4 s Blackman-Harris windows with 75 % overlap and a
+  4096-point FFT instead of Bartlett with 8 s windows; for BSI and coherence), and epoch lengths,
   overlaps and FFT lengths that cannot be used raise `ValueError`; with the original
   settings passed as `params` (see "All default parameters" above) the results are those
   above, as the tests check. rEEG's log-linear scaling (`APPLY_LOG_LINEAR_SCALE`, off by
@@ -491,8 +501,8 @@ run with the same library versions on the same computer:
   are identical, and the listed features agree to within 2e-15 relative
   under the tested settings: spectral flatness, entropy, diff and edge
   frequency; the rEEG features without their frequency-band filter; and BSI
-  with method "PSD". Under other settings coherence can also depend on the
-  window; that is not covered;
+  with method "PSD". Coherence with the Welch PSD, the default since 3f, also depends
+  on the window; it is compared with neural_eeg_features 0.6.1, not here;
 - the one-off comparison with the 2020 environment and the web-browser check
   described below.
 

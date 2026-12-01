@@ -249,8 +249,8 @@ def test_feature_functions_called_directly(feature, kind):
     ("spectral__L_window", 16, ["spectral_edge_frequency"]), ("spectral__overlap", 0, ["spectral_flatness"]),
     ("rEEG__L_window", 127, ["rEEG_median"]), ("rEEG__overlap", 99, ["rEEG_median"]),
     ("rEEG__EPOCH_LENGTH", 64, ["rEEG_CV"]), ("rEEG__EPOCH_OVERLAP", 99, ["spectral_power", "FD"]),
-    ("connectivity__L_window", 4, ["connectivity_BSI", "connectivity_coh_mean"]),
-    ("connectivity__L_window", 2, ["connectivity_coh_mean"]), ("EPOCH_IGNORE_PRC_NANS", 50, ["spectral_power"]),
+    ("connectivity__L_window", 8, ["connectivity_BSI", "connectivity_coh_mean"]),
+    ("connectivity__L_window", 2, ["connectivity_coh_mean"]), ("connectivity__overlap", 99, ["connectivity_coh_mean"]), ("EPOCH_IGNORE_PRC_NANS", 50, ["spectral_power"]),
 ])
 def test_boundary_settings_with_numpy_numbers(key, value, features):
     expected = run(features, settings(**{key: value}))

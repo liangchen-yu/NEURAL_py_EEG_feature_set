@@ -334,8 +334,8 @@ def window_results(params=None):
         (freq_bands = [], a path NEURAL supports): the window is then the
         only thing that matters, so the comparison with the 2020 environment
         is not blurred by the band filter's last-digit rounding;
-      - connectivity_BSI with method "PSD" (the default "bartlett-PSD"
-        always uses a rectangular window).
+      - connectivity_BSI with method "PSD" (the original's default
+        "bartlett-PSD" always uses a rectangular window).
     Each computation gets its own fresh parameters (spectral_power, for
     example, changes the dictionary it is given), made from params (see the
     top of this file) with only the window type changed, and must really have

@@ -17,9 +17,9 @@ neural_eeg_features 0.6.1, seven features were removed, `amplitude_skew` and
 `amplitude_kurtosis` are now bias-corrected, frequency bands select their FFT bins
 independently, and only complete epochs are used, which changes the epoch-based features of
 recordings that do not end on an epoch boundary; and default settings are changed to the
-reference package's, so far for rEEG, the epochs (16 s with 75 % overlap) and the spectral
-windows (4 s Blackman-Harris, 75 % overlap, 4096-point FFT), and the hops between windows,
-which changes the default values of all these features (see "Changes to match neural_eeg_features 0.6.1").
+reference package's, for rEEG, the epochs (16 s with 75 % overlap), the spectral and the
+connectivity windows (4 s Blackman-Harris, 75 % overlap, 4096-point FFT; Welch PSD) and the hops
+between windows, which changes the default values of all these features (see "Changes to match neural_eeg_features 0.6.1").
 With the original settings passed as `params`, the results are those described above.
 
 ### Changes to match neural_eeg_features 0.6.1
@@ -287,13 +287,11 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   - Across two timing runs on 8 channels at 64 Hz, the 19 non-IBI features took 3.8–4.2 times
     as long as at the original settings for 300 s of data, and 3.4–4.6 times as long for 60 min
     (with two later measurements).
-  - Interim, until the connectivity windows (3f) and the missing-data rules (step 5) follow:
-    at 64 Hz the coherence threshold is 0.95. Missing samples can give zero coherence or unequal
-    window counts, and at 63.93 Hz even clean epochs can give zero coherence in every band
-    (both until the hop change below).
-    Connectivity can fail when a gap fills an epoch in one channel (with three or more channels)
-    or when staggered gaps leave a pair with no shared samples.
-    `tests/test_params.py` records these; details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`,
+  - Interim, until the missing-data rules (step 5) follow: coherence fails when missing samples
+    leave the two channels of a pair different numbers of windows (since 3f below; at 64 Hz one
+    missing sample), and BSI and correlation when a gap fills an epoch in one channel (with three or
+    more channels) or when staggered gaps leave a pair with no shared samples. (Until 3f coherence at
+    the defaults was not usable at all.) `tests/test_params.py` records these; details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`,
     section 8.
   - New: `tests/test_epoch_settings.py`. `tests/test_complete_epochs.py` and
     `tests/test_epoch_count.py` check the epoch rules at the default and the original settings.
@@ -349,6 +347,32 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     `ZeroDivisionError`, or accepted if negative).
   - Runtime unchanged within noise. New: `tests/test_hops.py`. Details in
     `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 10.
+
+- **Connectivity windows of the reference package: Welch PSD, 4 s Blackman-Harris, 75 % overlap,
+  4096-point FFT** (3f): **default `connectivity_BSI` and `connectivity_coh_mean` values change**;
+  every other output is bit-identical.
+  - `params['connectivity']`: `method = 'PSD'` (before: `'bartlett-PSD'`), `L_window = 4` (8),
+    `window_type = 'blackmanharris'` (`'hamm'`), `overlap = 75` (unchanged) and the new `n_fft = 4096`
+    (None: the window's length, as before). `n_fft` has the limits of the spectral one (new
+    `connectivity_features.check_connectivity_fft_length`); at the defaults they concern sampling
+    rates of 1024.25 Hz or more, for BSI and coherence. A complete `params` dictionary now needs the
+    key. The original windows: `params['connectivity'].update(method='bartlett-PSD', L_window=8,
+    overlap=75, window_type='hamm', n_fft=None)`; all stored outputs at the original settings are
+    identical to before.
+  - The analytic coherence threshold now works with the Welch PSD: `connectivity_coh` no longer
+    switches to Bartlett, whose warning (a list as its message) made the second epoch fail. A 16 s
+    epoch has 13 windows, a threshold of 0.2209, at 64 and at 63.93 Hz (before: two 8 s windows, 0.95).
+  - BSI and coherence now match the reference fixtures on both inputs without NaN (8 comparisons),
+    and, on 22 arrays at 15 rates from 63.5 to 1024 Hz, agree with the reference package to 1.1e-15
+    relative (1.8e-14 on random walks). 45 of the 170 comparisons pass, 8 of 23 features match.
+  - `connectivity_features.coherence_window_count` converts NumPy numbers: called directly with
+    `np.uint16(511)` it gave 128 instead of 0 (8 s windows at 64 Hz).
+  - Until step 5, missing samples in one channel of a pair make coherence, and so a default call,
+    fail (at 64 Hz one is enough); since the hop change such a pair was NaN.
+  - Runtime: the 19 non-IBI features take 4.7 times as long as at the original settings for 300 s
+    and 4.1 times for 60 min (4.4 and 3.8 before this change, in the same runs).
+  - New: `tests/test_connectivity_windows.py`. Details in
+    `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 11.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit
