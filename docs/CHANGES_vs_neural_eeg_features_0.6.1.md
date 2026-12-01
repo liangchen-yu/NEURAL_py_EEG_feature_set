@@ -5,6 +5,97 @@ and its filters. This file lists every change made to this NEURAL_py to match
 it, one row per change, in the order they were made. Section names refer to
 the reference package's `docs/definitions.md`.
 
+## Summary for the reference package's author
+
+The fork is being matched to neural_eeg_features 0.6.1 in small steps. The details
+of every change are in the table and sections below.
+
+**1. Status.**
+
+- Done: feature set and names; skewness and kurtosis; frequency bands; complete
+  epochs; settings as an argument; stored reference results to compare with;
+  defaults for rEEG, the ordinary epochs and the spectral windows; hops and the
+  coherence window count.
+- Remaining: the connectivity defaults (3f), the filters (step 4), the missing-data
+  rules (step 5), and the burst detector and IBI features (step 6).
+
+**2. Changes so far.** "Definitions" is the reference package's `docs/definitions.md`.
+Effects are on the fork's two synthetic 300 s test recordings unless stated.
+
+| Change | Basis in the reference package | Effect |
+| --- | --- | --- |
+| 7 features removed | Definitions, "Version changes and validation limits" and "Deliberate settings and feature-selection differences" | 30 features become your 23; the others are unchanged |
+| Bias-corrected skewness and kurtosis | `amplitude.py`; Definitions, "Skewness and kurtosis: correction to the earlier audit" | every value rose: skewness by 0.04-0.06 %, kurtosis by 0.04-0.16 % |
+| Each frequency band selects its own bins | `spectral.py`; Definitions, "Feature conventions retained from version 0.1" | only the two power features, in epochs with missing samples: up to 3.5 % per value, 2.4 % in a summary |
+| Complete epochs only, no padded last epoch | Definitions, "Missing data and recording boundaries" | summaries change by up to 15.7 % (clean) and 42.9 % (artefacts) for 5 min; up to 2.1 % for 60 min |
+| Settings passed as an argument | none (the original settings can be restored) | none |
+| Reference results stored and compared | the package at its defaults | none |
+| rEEG: one 1-20 Hz band, its own 128 s windows with 50 % overlap; log-linear scaling fixed | `config.py`, `reeg.py`; Definitions, "Processing defaults" | all rEEG values change; 20 rEEG columns become 5 |
+| Ordinary epochs of 16 s with 75 % overlap | `config.py`; Definitions, "Processing defaults" | all other non-IBI values change. Clean recording, largest band: FD 0.1 %, power -14 %, BSI +78 %, skewness +122 %, spectral difference +163 %. Such large changes are expected: they come from switching to your 16 s / 75 % epochs, not from a change of definition |
+| Spectral windows: 4 s Blackman-Harris, 75 % overlap, 4096-point FFT | `config.py`, `spectral.py`; Definitions, "Processing defaults" | four features. Clean recording, largest band: flatness -1.0 %, edge frequency +2.2 %, entropy +7.8 %, difference -27 % |
+| Hops and coherence window count | `extraction.py`, `spectral.py`, `connectivity.py`, `_numeric.py` | BSI up to 1.8 %; coherence up to 0.7 % (clean) and 17 % (artefacts). At 63.93 Hz the summaries of the four windowed spectral features move by up to 10 %, onto yours |
+
+**3. Where the fork matches now.**
+
+- At the defaults and without missing samples, all six spectral features agree with
+  yours to 4e-15 relative, per epoch, per channel and in the summary, at ten sampling
+  rates from 63.5 to 256 Hz, 63.93 Hz included.
+- BSI and coherence agree to 1.2e-15 on inputs without missing samples, with your package
+  set to the fork's interim connectivity settings (8 s Bartlett windows, FFT as long as the
+  window, analytic threshold). With the same settings, on the stored input with missing
+  samples, coherence agrees to 5.6e-16 per epoch but BSI differs by up to 24.9 % per epoch:
+  BSI with missing samples is open until step 5. At your defaults both wait for 3f.
+- Of 170 stored comparisons with your package at its defaults, 37 pass: 36 of the
+  spectral features on the two inputs without missing samples, and one on the input
+  with missing samples that agrees by coincidence. The other 133 wait for: step 4
+  (79), step 5 (17), steps 4 and 5 (17), 3f (8), 3f and step 5 (4), step 6 (8).
+
+**4. Decided and open.**
+
+Decided with you (25 Nov):
+
+- neural_eeg_features 0.6.1 is the reference.
+- Its default settings are adopted.
+- The order-21 filter with the Tukey taper is adopted (step 4).
+- The burst detector is bundled (step 6).
+
+Please confirm (open):
+
+- Missing data: step 5 will follow your rules, including no missing-data threshold for
+  rEEG. Until then an rEEG window at least half missing is NaN here and can have a
+  value in your package.
+- rEEG placement: the fork's tables have one row per ordinary epoch. Each rEEG value
+  goes in the row of the epoch that starts with its window (or the last complete one
+  before it), and the other rEEG rows are NaN. Two windows in one row are an error.
+- Old behaviour kept: the old filter and the old missing-data rule will stay
+  selectable, so that earlier results can be reproduced.
+- Referential check: skipping it will be possible both as a NEURAL_py parameter and as
+  an app setting.
+- IBI: the bundled burst detector and the IBI features will follow your code.
+- Hops: one setting, `HOP_RULE`, selects your hop formulas and window count (default)
+  or the original NEURAL's. Where missing samples leave the two channels of a pair
+  different lengths, the shorter one counts, until step 5.
+- Runtime: with the settings adopted so far, the fork takes roughly 4 times as long as at
+  the original settings (point 5). Is that acceptable?
+
+**5. Practical effects at the new defaults.**
+
+- Minimum recording length: 16 s, or 128 s when an rEEG feature is requested (a
+  default call requests them).
+- Runtime: measured with the fork's settings after 3e, 4.4 times (5 min) and 4.0 times
+  (60 min) that of the original settings, for the 19 features without IBI. 3f and step 4
+  are not in yet and will change it.
+- A default call gives 59 columns, in the per-epoch table and in the summary: the same
+  59 feature and band combinations as your default summary. The original NEURAL gives 98
+  in its per-epoch table, which drops the 4 IBI columns, and 102 in its summary.
+- At 1024.25 Hz and above, the four windowed spectral features and a default call need
+  a longer FFT: set `n_fft`, as in your package.
+
+**6. Temporary state.** Coherence is not usable at the defaults until 3f, and connectivity can
+fail on gaps until step 5. Our own plan: we won't release or use the branch for analysis until 3f and step 5.
+
+## All changes
+
 | # | Change | Before | After | Reason (reference `docs/definitions.md`) | Verification |
 | --- | --- | --- | --- | --- | --- |
 | 1 | Remove 7 features: `amplitude_total_power`, `amplitude_SD`, `rEEG_mean`, `rEEG_width`, `rEEG_SD`, `connectivity_coh_max`, `connectivity_coh_freqmax` | `FEATURE_SET_ALL` has 30 names (26 non-IBI); with the default bands, 102 feature columns; a default call's `feats_median_ch` has 98 columns (the non-IBI ones) | `FEATURE_SET_ALL` has the reference package's 23 names in the same order (19 non-IBI); 74 columns. `feats_median_ch` still keeps the first 98 columns (`[:98]` unchanged): the same explicit feature list gives the same columns; a default call gives 74 (28 removed-feature columns gone, the 4 always-NaN IBI columns now included). Requesting a removed name raises `ValueError` naming it, in `generate_all_features`, `main_amplitude`, `main_rEEG` and `main_connectivity`. Public functions `amplitude_total_power`, `amplitude_SD`, `rEEG_mean`, `rEEG_width`, `rEEG_SD` deleted; coherence max and max-frequency branches removed | "Version changes and validation limits" (0.2 removes the two coherence features, 0.3 the two amplitude features, 0.4 `rEEG_mean`, 0.5 `rEEG_width` and `rEEG_SD`; requesting a removed name raises `ValueError`); "Deliberate settings and feature-selection differences" (the seven names deliberately removed; 23 remain); "Feature catalogue" (the amplitude pair removed as largely redundant measures of band energy) | Exact comparison with the previous code (commit dc272ea) on all test cases, with the same explicit feature lists: 16,299 values, 0 differ, same columns (details below). Regression tests against `tests/data/` (removed features skipped): all pass, 0 values outside tolerance. New `tests/test_removed_features.py`: each removed name raises `ValueError`; `FEATURE_SET_ALL` equals the reference package's `ALL_FEATURES` and the removed names equal those in its `docs/definitions.md`; `feats_median_ch` keeps all columns of a request with fewer than 98 columns, as before (73 for all features except FD; 4 with empty rEEG bands and `spectral_power` only; 74 for the default call, including the 4 always-NaN IBI columns) |
@@ -318,8 +409,8 @@ it exactly; on the 8 complete epochs, the 256 per-channel values agree to
   filters, not FFT bins).
 - Warnings that remain with valid bands: coherence of a single 8 s window
   (one segment: the analytic threshold divides by zero; also before this
-  change; since section 8, a 16 s epoch that lost samples is such a segment;
-  since section 10 it is NaN, without the warning),
+  change; since section 8, a 16 s epoch that lost samples can be such a segment;
+  since section 10 it is then NaN, without the warning),
   and `connectivity_BSI` of an all-zero input (0 / 0 and an empty
   mean); both give the same values as before.
 - `connectivity_BSI` with the periodogram method: the band bins use the FFT
@@ -954,7 +1045,7 @@ combine badly with two existing behaviours:
   pairs produced 142 divide-by-zero warnings. With only the epoch length
   changed to 64 s, every band had positive coherence in every row.
 - Coherence with missing samples (until section 10; since then NaN for the pair
-  in such an epoch). NaN samples are removed separately from the
+  where fewer than two complete windows are left). NaN samples are removed separately from the
   two channels. If the first channel of a pair keeps 8 s to less than 16 s,
   the threshold divides by zero (`RuntimeWarning`) and becomes 1: all its
   coherence is 0. With less than 8 s it is -19, so nothing is set to 0. If
@@ -1217,7 +1308,8 @@ per-epoch comparisons differ and stay expected failures.
   does, but the connectivity settings have none until 3f, so its FFT stays as
   long as its 8 s window and its outputs are bit-identical (at this commit).
 
-**Runtime.** As in section 8 (19 non-IBI features in one call, 8 channels at
+**Runtime.** Measured with the fork's settings after 3e (3f and step 4 not included),
+as in section 8 (19 non-IBI features in one call, 8 channels at
 64 Hz, one computer); original, 3d and 3e settings timed in turn in the same runs:
 
 | Recording | Original | 3d | 3e | 3e / original | 3e / 3d |
@@ -1306,7 +1398,7 @@ uses the actual number of windows, `count = (n - size) // hop + 1`, and a pair w
 fewer than two is NaN, without a warning (`connectivity.py` 103-108;
 `connectivity_features.coherence_window_count`). NaN samples are removed from each
 channel separately until step 5, and n is then the shorter of the two. (With the
-first channel's length, one missing sample in the second would give 2 windows in the
+first channel's length, one missing sample in the second can give 2 windows in the
 threshold and 2 and 1 in the spectra, whose product numpy broadcasts: a wrong value
 that depended on the order of the channels.) Before: the nominal
 `floor(len(x1) / (Fs * L_window))`, kept with `'original'`.
@@ -1344,7 +1436,7 @@ as the window), `connectivity_BSI` and `connectivity_coh_mean` agree with it to
 1.2e-15 at all ten rates, per epoch and in the summary; before, BSI differed by
 0.2-1.1 % in the summary, and coherence by 0.5 % (64 and 256 Hz) to 100 % (it was 0
 at 63.93, 64.1, 99.9, 127.99 and 255.9 Hz). On the input with NaN, coherence agrees
-too (5.6e-16 per epoch: a channel with missing samples has one window left, and the
+too (5.6e-16 per epoch: at 64 Hz a channel with missing samples has one window left, and the
 reference package leaves the pair out); BSI does not until step 5.
 
 **Ordinary epochs at custom overlaps.** At 100 Hz with 16 s epochs and 44 %
@@ -1353,9 +1445,11 @@ package. The original's floating-point hop is 897 and gives one. Of the whole-nu
 overlaps 0 to 99 %, with 16 s and 64 s epochs at 64, 100, 63.93, 99.9 and 127.99 Hz, the
 two rules differ only at 100 Hz with 44, 45, 72, 86 and 93 %.
 
-**Limits.** The formulas give a hop of 1 for an overlap of 100 % or more, and for
-an empty window, so the settings are checked first, with the reference package's
-limits (`config.py` 85-87, `extraction.py` 161-167): `L_window` finite, above 0 s and at least
+**Limits.** The minimum of one sample in the spectral and range-window formulas
+gives a hop of 1 for an overlap of 100 % or more, and for an empty window. (The
+ordinary-epoch formula has no such minimum: it gives 0 at 100 %, which validation
+already rejects, section 8.) The settings of the windows are therefore checked first, with
+the reference package's limits (`config.py` 85-87, `extraction.py` 161-167): `L_window` finite, above 0 s and at least
 two samples, `overlap` from 0 to 99 %. `ValueError` names the setting, before any feature
 is computed, for the features that use the windows: the four spectral ones,
 `connectivity_BSI` and `connectivity_coh_mean`, and rEEG
@@ -1365,7 +1459,9 @@ accepted. With `'original'` they still do. `hop_length` checks the same when it 
 called directly.
 
 **Still interim** (section 8): coherence at the defaults has two 8 s windows and the
-threshold 0.95 until 3f, and is NaN for a pair that misses a sample in the epoch.
+threshold 0.95 until 3f, and is NaN for a pair whose missing samples leave fewer than two
+complete windows in the epoch. At 64 Hz one missing sample is enough; at 64.1 and
+127.99 Hz the epoch has a sample to spare, and losing one leaves two windows.
 In the artefacts test recording it is NaN in 35 of 72 rows (the 16 that the 50 % rule
 skips and 19 with fewer missing samples). Before, these 19 were not usable either: the
 coherence of a single window is 1 in every bin, and the threshold of 1 set to 0 the bins
@@ -1405,19 +1501,24 @@ recording 205.8 and 199.7 s, and 51.6 and 51.5 s (means of 2 runs, in turn).
 
 ## Assumptions for review
 
+Decided with the reference package's author (25 Nov):
+
+- neural_eeg_features 0.6.1 is the reference.
+- Its default settings are adopted (step 3). Done: rEEG (section 7), the ordinary
+  epochs of 16 s with 75 % overlap (section 8), the spectral windows and FFT length
+  (section 9). To come: the connectivity windows (3f).
+- The order-21 filter with the Tukey taper is adopted (step 4).
+- The burst detector is bundled (step 6).
+
+Open, to be confirmed:
+
 - Missing data: the handling of NaN inside epochs will follow
   neural_eeg_features 0.6.1 (step 5). This includes rEEG, which the reference
   package computes without a missing-data threshold: an rEEG window at least
   50 % missing is NaN here and can have a value there (section 7).
-- Filters: the feature filters will follow the 0.6.1 code exactly (step 4).
 - Referential check: the option to skip the referential check will be both a
   NEURAL_py parameter and an app setting.
-- IBI: the burst detector and the IBI features will follow 0.6.1 (step 6).
-- Settings: neural_eeg_features 0.6.1 is the reference, and its default
-  settings are adopted in step 3, as the reference package's author has
-  confirmed. Done: rEEG (section 7), the ordinary epochs of 16 s with 75 %
-  overlap (section 8), the spectral windows and FFT length (section 9). To come:
-  the connectivity windows (3f).
+- IBI: the bundled burst detector and the IBI features will follow the 0.6.1 code (step 6).
 - Hops: every hop follows the reference package's formula, and the analytic
   coherence threshold the actual number of windows, as agreed with the reviewer
   (section 10). At 63.93 Hz the four windowed spectral features now agree with it.
@@ -1425,11 +1526,11 @@ recording 205.8 and 199.7 s, and 51.6 and 51.5 s (means of 2 runs, in turn).
   (`params['HOP_RULE'] = 'original'`). Where NaN leave the two channels of a pair
   different lengths, the shorter one counts (until step 5): this case does not exist
   in the reference package.
-- Interim connectivity: between 3d and 3f, `connectivity_coh_mean` at the
+- Interim connectivity (the fork's own plan): between 3d and 3f, `connectivity_coh_mean` at the
   defaults is not usable, even on clean data (two windows, a threshold of 0.95). Until step 5, connectivity can
   fail when a gap fills an epoch in one channel or when a pair has no shared
-  samples (section 8). This assumes
-  that no version between these changes is released or used for analysis.
+  samples (section 8). We won't release or use the branch for analysis until 3f
+  and step 5. How BSI treats missing samples is open until step 5.
 - rEEG placement: rEEG values are placed in `feats_median_ch` and
   `feats_per_epochs` by start time. Each rEEG window goes in the row of the
   ordinary epoch that starts with it (else the last complete one starting
@@ -1439,10 +1540,11 @@ recording 205.8 and 199.7 s, and 51.6 and 51.5 s (means of 2 runs, in turn).
   missing-data rule will stay selectable in steps 4-5, so that results at the
   original settings (passed as `params`, section 5) can still be reproduced
   and the regression tests can keep comparing them with the original NEURAL.
-- Runtime: the new defaults are slower, and this is accepted. With 3d the 19
+- Runtime: with the settings adopted so far the fork takes roughly 4 times as long as
+  at the original settings. Is that acceptable? With 3d the 19
   non-IBI features took 3.8–4.2 times as long as at the original settings on
   the 300 s test recording (8 channels, 64 Hz), and 3.4–4.6 times as long on
-  the 60 min synthetic recording (section 8). With 3e they took 4.4 times
+  the 60 min synthetic recording (section 8). With the fork's settings after 3e they took 4.4 times
   (single runs 3.9–5.3) and 4.0 times as long (section 9). The hop change adds
-  nothing measurable (section 10). 3f will add to
+  nothing measurable (section 10). 3f and step 4 are not in yet; 3f will add to
   it and update these numbers.

@@ -167,8 +167,8 @@ the spectral, connectivity and rEEG windows must be at least two samples long an
 
 Two effects of the 16 s epochs are temporary. Until the connectivity windows change in step 3f,
 the default `connectivity_coh_mean` is unreliable: an epoch has just two 8 s Bartlett windows, so
-its threshold is 0.95, and a pair with a channel that misses any sample has one, so that it is NaN
-there. Until the missing-data rules change in step 5, a gap
+its threshold is 0.95, and a pair is NaN where missing samples leave it fewer than two complete
+windows. At 64 Hz one missing sample is enough; at 64.1 Hz losing one sample still leaves two. Until the missing-data rules change in step 5, a gap
 that fills an epoch in one channel can make a default call fail (with three or more channels;
 with two, such an epoch is skipped). Staggered gaps can also cause
 a failure. At 64 Hz, gaps at 40–48 s and 48–56 s in opposite channels of a pair left each
