@@ -30,7 +30,7 @@ BAND_BINS = [(1, 8), (8, 14), (14, 26), (26, 60)]  # 0.5-4, 4-7, 7-13, 13-30 Hz
 
 
 def params():
-    return neural_outputs.original_settings()["spectral"]
+    return neural_outputs.original_group("spectral")
 
 
 def noise(seconds, seed=0):
@@ -39,7 +39,8 @@ def noise(seconds, seed=0):
 
 def spectrogram(x):
     p = params()
-    S, _, f_scale, _ = spectral_features.gen_STFT(x, p["L_window"], p["window_type"], p["overlap"], FS)
+    S, _, f_scale, _ = spectral_features.gen_STFT(x, p["L_window"], p["window_type"], p["overlap"], FS,
+                                                hop_rule="original")
     assert f_scale == 2  # bins per Hz, as BAND_BINS assumes
     assert [list(band) for band in p["freq_bands"]] == [[0.5, 4], [4, 7], [7, 13], [13, 30]]
     return S

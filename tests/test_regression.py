@@ -115,7 +115,7 @@ def test_complete_epochs_section_drops_only_the_padded_epoch(case, raw_reference
     section = raw[neural_outputs.COMPLETE_EPOCHS_SECTION]["features"]
     assert sorted(section) == sorted(neural_outputs.COMPLETE_EPOCHS_FEATURES)
     samples, fs = raw["preprocessed"]["n_samples"], raw["preprocessed"]["Fs"]
-    n = generate_all_features.epoch_count(samples, fs, 64, 50)
+    n = generate_all_features.epoch_count(samples, fs, 64, 50, hop_rule="original")
     assert n == 8  # 300 s at 64 Hz: complete epochs start every 32 s, the 9th would be padded
     for feature in neural_outputs.COMPLETE_EPOCHS_FEATURES:
         new, old = section[feature], earlier_fixes(raw, feature)

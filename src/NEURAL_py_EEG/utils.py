@@ -13,7 +13,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import pyedflib
 from NEURAL_py_EEG import mfiltfilt
-from NEURAL_py_EEG.NEURAL_parameters import plain_number
+from NEURAL_py_EEG.NEURAL_parameters import check_hop_rule, check_window_overlap, plain_number
 
 
 # noinspection SpellCheckingInspection
@@ -138,8 +138,41 @@ def index_like_pandas2(x):
     return x
 
 
+def hop_length(size, overlap, hop_of, win_type="rect"):
+    """
+    The hop in samples between windows of size samples that overlap by overlap
+    percent, as neural_eeg_features 0.6.1 computes it (its expressions, so
+    that the floating-point results are the same too). hop_of is the kind of
+    window:
+
+        'epoch'     the ordinary epochs (extraction._epochs, line 210)
+        'spectral'  the windows of a spectrum: spectral and connectivity
+                    features (spectral.spectral_hop, lines 37-39; Bartlett:
+                    overlap 0, so a hop of size)
+        'range'     rEEG's range windows (_numeric.hop_size, lines 77-83)
+
+    Only the range windows' hop depends on the type of window. Within the
+    reference package's limits (overlap 0 to 99 %, at least two samples;
+    ValueError otherwise): outside them these formulas give a hop for settings
+    that have none. The original NEURAL's hops are in gen_epoch_window
+    (hop_rule 'original').
+    """
+    size, overlap = plain_number(size), plain_number(overlap)
+    check_window_overlap(overlap, "The overlap")
+    if size < 2:
+        raise ValueError("A window must span at least two samples; got %r" % (size,))
+    if hop_of == "epoch":
+        return size - int(size * overlap // 100)
+    if hop_of == "spectral":
+        return max(1, int(size - size * overlap / 100))
+    if hop_of == "range":
+        base = size - 1 if win_type == "hamm" else size + 1 if win_type == "hann" else size
+        return max(1, int(np.ceil(base * (1 - overlap / 100))))
+    raise ValueError("hop_of must be 'epoch', 'spectral' or 'range'; got %r" % (hop_of,))
+
+
 # noinspection SpellCheckingInspection
-def gen_epoch_window(L_overlap, L_epoch, win_type, Fs, GEN_PSD=None):
+def gen_epoch_window(L_overlap, L_epoch, win_type, Fs, GEN_PSD=None, hop_rule="reference", hop_of=None):
     """
     Syntax: L_hop, L_epoch, win_epoch = gen_epoch_window(L_overlap, L_epoch, win_type, Fs)
 
@@ -148,6 +181,14 @@ def gen_epoch_window(L_overlap, L_epoch, win_type, Fs, GEN_PSD=None):
         L_epoch   - epoch size (in seconds)
         win_type  - window type, e.g. 'hamm' for Hamming window
         Fs        - sampling frequency (in Hz)
+        GEN_PSD   - 1 for the windows of a spectrum (default None: 0)
+        hop_rule  - params['HOP_RULE']: 'reference' (default; the hop of
+                    neural_eeg_features 0.6.1, hop_length) or 'original' (the hop of
+                    the original NEURAL: ceil((L - 1) * ((100 - overlap) / 100)) for a
+                    spectrum, else ceil(b * ((100 - overlap) / 100)) with b = L, L - 1 for
+                    'hamm' and L + 1 for 'hann')
+        hop_of    - the kind of window for the reference package's hop (hop_length);
+                    default 'spectral' if GEN_PSD, else 'epoch'
 
     Outputs:
         L_hop     - hop size (in samples)
@@ -182,6 +223,18 @@ def gen_epoch_window(L_overlap, L_epoch, win_type, Fs, GEN_PSD=None):
 
     # before any arithmetic: NumPy scalars can overflow or round in their type
     L_overlap, L_epoch, Fs = plain_number(L_overlap), plain_number(L_epoch), plain_number(Fs)
+    check_hop_rule(hop_rule)
+    if hop_rule == "reference":
+        L_epoch = math.floor(L_epoch * Fs)
+        L_hop = hop_length(L_epoch, L_overlap, hop_of or ("spectral" if GEN_PSD else "epoch"), win_type)
+        win_epoch = get_window(L_epoch, win_type)
+        win_epoch = np.roll(win_epoch, math.floor(len(win_epoch) / 2))
+        if not GEN_PSD and win_type == "hamm" and L_epoch // 2 == 1:
+            win_epoch[0] = win_epoch[0] / 2
+            win_epoch[-1] = win_epoch[-1] / 2
+        return L_hop, L_epoch, win_epoch
+
+    # the original NEURAL
     L_hop = (100 - L_overlap) / 100
     L_epoch = math.floor(L_epoch * Fs)
 

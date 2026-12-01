@@ -79,7 +79,8 @@ def direct(feature, params, data=DATA):
     [channel][epoch][band], or [epoch][band] for connectivity."""
     group = feature.split("_")[0]
     eeg = data["eeg_data"]
-    epochs = [generate_all_features.overlap_epochs(eeg[c], FS, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"])
+    epochs = [generate_all_features.overlap_epochs(eeg[c], FS, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"],
+                                                   hop_rule=params["HOP_RULE"])
               for c in CHANNELS]
     n_bands = generate_all_features.size_feature(feature, params)
 
@@ -94,7 +95,7 @@ def direct(feature, params, data=DATA):
                 x = np.array([epochs[c][e] for c in range(len(CHANNELS))])
                 if used(x):
                     result[e] = connectivity_features.main_connectivity(
-                        x, FS, feature, np.array(CHANNELS), copy.deepcopy(params["connectivity"]))
+                        x, FS, feature, np.array(CHANNELS), NEURAL_parameters.group_settings(params, "connectivity"))
             return result
         result = np.full((len(CHANNELS), len(epochs[0]), n_bands), np.nan)
         windows = generate_all_features.reeg_windows(len(eeg), FS, params) if group == "rEEG" else None
@@ -104,12 +105,12 @@ def direct(feature, params, data=DATA):
                 for (start, stop), row in zip(windows, rows):
                     x = eeg[channel].to_numpy(dtype=float)[start:stop]
                     if used(x):
-                        result[c, row] = MAIN[group](x, FS, feature, copy.deepcopy(params[group]))
+                        result[c, row] = MAIN[group](x, FS, feature, NEURAL_parameters.group_settings(params, group))
             return result
         for c in range(len(CHANNELS)):
             for e, x in enumerate(epochs[c]):
                 if used(x):
-                    result[c, e] = MAIN[group](x, FS, feature, copy.deepcopy(params[group]))
+                    result[c, e] = MAIN[group](x, FS, feature, NEURAL_parameters.group_settings(params, group))
         return result
 
 
@@ -141,6 +142,7 @@ CHANGED_DEFAULTS = {
     ("spectral", "window_type"): ("hamm", "blackmanharris"),
     ("spectral", "overlap"): (50, 75),
     ("spectral", "n_fft"): (None, 4096),
+    (None, "HOP_RULE"): ("original", "reference"),
 }
 
 
@@ -185,6 +187,9 @@ SETTINGS_CASES = [
     ("spectral_entropy", {"spectral.n_fft": 512}, DATA),
     ("spectral_diff", {"spectral.n_fft": 8192}, DATA),
     ("spectral_edge_frequency", {"spectral.n_fft": 1000}, DATA),
+    ("connectivity_BSI", {"HOP_RULE": "original"}, DATA),  # the Bartlett hop, at every rate
+    ("connectivity_coh_mean", {"HOP_RULE": "original"}, DATA),
+    ("spectral_diff", {"HOP_RULE": "original", "spectral.overlap": 44}, DATA),
     # the original NEURAL's windows
     ("spectral_entropy", {"spectral.L_window": 2, "spectral.window_type": "hamm", "spectral.overlap": 50,
                           "spectral.n_fft": None}, DATA),
@@ -310,8 +315,10 @@ def test_an_epoch_with_one_of_two_channels_missing_is_skipped(feature):
     channels it is a third, and the epoch is kept: the failure above."""
     pair = ["C3_O1", "C4_O2"]
     values = per_epoch_values(feature, run([feature], None, with_gap(pair, "C3_O1", 40, 16)))
-    assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == [10]  # the epoch starting at 40 s
-    assert np.isfinite(np.delete(values, 10, axis=0)).all()
+    # the epoch starting at 40 s; coherence is NaN for every epoch that holds a part of the gap (next test)
+    skipped = list(range(7, 14)) if feature == "connectivity_coh_mean" else [10]
+    assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == skipped
+    assert np.isfinite(np.delete(values, skipped, axis=0)).all()
     with pytest.raises(ValueError, match="Feature function not found: " + feature):
         run([feature], None, with_gap(["F3_C3"] + pair, "C3_O1", 40, 16))
 
@@ -319,33 +326,44 @@ def test_an_epoch_with_one_of_two_channels_missing_is_skipped(feature):
 def test_known_coherence_of_16_s_epochs_until_3f():
     """16 s epochs hold two of the default 8 s Bartlett windows, so the
     analytic threshold is 1 - 0.05 ** (1 / (2 - 1)) = 0.95 (eight windows in 64 s:
-    0.348). An epoch whose first channel lost samples has one window left:
-    the threshold divides by zero (a warning) and is 1, and all its coherence
-    is set to 0; the second channel's two windows are averaged with that one
-    (with 64 s epochs, unequal counts of 7 and 8 fail). 3f adopts the reference
-    package's 4 s windows and its count."""
-    pair = ["C3_O1", "C4_O2"]
+    0.348); 3f adopts the reference package's 4 s windows. A pair with a channel
+    that lost samples, even one, has one window left there: NaN, without a
+    warning, whichever channel it is. With the original hop rule and count
+    (the code before the hop change) the threshold divided by zero and the
+    epoch became 0 if it was the first channel, and the second channel's one
+    window was averaged with the first's two; unequal counts of 7 and 8 (64 s
+    epochs) fail."""
+    pair, feature = ["C3_O1", "C4_O2"], "connectivity_coh_mean"
+    for channel in pair:
+        for seconds in (1, 1 / FS):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                out = generate_all_features.generate_all_features(with_gap(pair, channel, 41, seconds),
+                                                                  feat_set=[feature])
+            values = per_epoch_values(feature, out)
+            # the epochs starting at 28, 32, 36 and 40 s hold the gap
+            assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == [7, 8, 9, 10]
+            assert np.isfinite(np.delete(values, [7, 8, 9, 10], axis=0)).all()
+            assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        out = generate_all_features.generate_all_features(with_gap(pair, "C3_O1", 40, 1),
-                                                          feat_set=["connectivity_coh_mean"])
-    values = per_epoch_values("connectivity_coh_mean", out)
-    # the epochs starting at 28, 32, 36 and 40 s hold the gap
+        out = generate_all_features.generate_all_features(with_gap(pair, "C3_O1", 40, 1), feat_set=[feature],
+                                                          params=change(HOP_RULE="original"))
+    values = per_epoch_values(feature, out)
     assert np.flatnonzero((values == 0).all(axis=1)).tolist() == [7, 8, 9, 10] and not np.isnan(values).any()
     divide = [w for w in caught if issubclass(w.category, RuntimeWarning) and "divide by zero" in str(w.message)]
     assert len(divide) == 4
-    second = per_epoch_values("connectivity_coh_mean",
-                              run(["connectivity_coh_mean"], None, with_gap(pair, "C4_O2", 40, 1)))
-    assert (second[7:11] != 0).any(axis=1).all()
     with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
         run(["connectivity_coh_mean"], neural_outputs.original_settings(), with_gap(pair, "C3_O1", 40, 1))
     assert "operands could not be broadcast" in str(raised.value.__context__)
 
 
-def test_known_coherence_of_clean_non_integer_rate_epochs_until_3f():
-    """The analytic threshold counts only one Bartlett window at 63.93 Hz,
-    even with no missing samples. With longer epochs the same signal has
-    positive coherence in every band."""
+def test_coherence_of_clean_epochs_at_a_non_integer_rate():
+    """At 63.93 Hz an epoch has two Bartlett windows of 511 samples, and the
+    analytic threshold counts two. The original count, from the nominal
+    length (8 * 63.93 samples), was one even with no missing samples: the
+    threshold divided by zero and every value was 0. With longer epochs the
+    same signal has positive coherence in every band with both."""
     rate = 63.93
     data = make_data(seconds=300)
     data["eeg_data"] = data["eeg_data"].iloc[:round(300 * rate)]
@@ -353,15 +371,19 @@ def test_known_coherence_of_clean_non_integer_rate_epochs_until_3f():
     assert np.isfinite(data["eeg_data"].to_numpy()).all()
 
     feature = "connectivity_coh_mean"
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        out = generate_all_features.generate_all_features(data, feat_set=[feature])
-    values = per_epoch_values(feature, out)
-    assert values.shape == (71, 4) and (values == 0).all()
-    divide = [w for w in caught if issubclass(w.category, RuntimeWarning) and "divide by zero" in str(w.message)]
-    assert len(divide) == 142  # one warning per pair per epoch
-    longer = per_epoch_values(feature, run([feature], change(EPOCH_LENGTH=64), data))
-    assert (longer > 0).all()
+    results = {}
+    for rule in NEURAL_parameters.HOP_RULES:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            out = generate_all_features.generate_all_features(data, feat_set=[feature], params=change(HOP_RULE=rule))
+        divide = [w for w in caught if issubclass(w.category, RuntimeWarning) and "divide by zero" in str(w.message)]
+        results[rule] = per_epoch_values(feature, out), len(divide)
+        longer = per_epoch_values(feature, run([feature], change(EPOCH_LENGTH=64, HOP_RULE=rule), data))
+        assert (longer > 0).all()
+    values, divide = results["reference"]
+    assert values.shape == (71, 4) and np.isfinite(values).all() and (values > 0).any(axis=1).all() and divide == 0
+    values, divide = results["original"]
+    assert values.shape == (71, 4) and (values == 0).all() and divide == 142  # one warning per pair per epoch
 
 
 def test_known_default_call_fails_with_staggered_pair_gaps_until_step_5():
@@ -687,6 +709,10 @@ BAD_PARAMS = [
     ("missing in a group", lambda p: without(p, "spectral", "L_window"),
      r"params\['spectral'\]\['L_window'\] is missing"),
     ("missing group", lambda p: without(p, "connectivity"), r"params\['connectivity'\] is missing"),
+    ("missing hop rule", lambda p: without(p, "HOP_RULE"), r"params\['HOP_RULE'\] is missing"),
+    ("number for the hop rule", lambda p: dict(p, HOP_RULE=1), r"params\['HOP_RULE'\] must be a string, not a number"),
+    ("unknown hop rule", lambda p: dict(p, HOP_RULE="Reference"),
+     r"^params\['HOP_RULE'\] must be 'reference' or 'original'; got 'Reference'$"),
     ("missing FFT length", lambda p: without(p, "spectral", "n_fft"), r"params\['spectral'\]\['n_fft'\] is missing"),
     ("text for a number or None", lambda p: dict(p, spectral=dict(p["spectral"], n_fft="4096")),
      r"params\['spectral'\]\['n_fft'\] must be a number or None, not a string"),

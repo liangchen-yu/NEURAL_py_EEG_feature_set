@@ -12,7 +12,9 @@ product, not on Fs being an integer); the counts then differed for some
 recording lengths and generate_all_features failed. At even epoch lengths
 (64 s at 64, 100, 250, 256 Hz) nothing changes. At the default 75 % overlap
 (since 3d) they differ when that length is a multiple of 4 plus 1 (e.g. 16 s at
-64.1 Hz: 1025 samples, hops 256 and 257).
+64.1 Hz: 1025 samples, hops 256 and 257). This is the original hop rule
+(params['HOP_RULE'] = 'original'); with the default 'reference' the hop of an
+epoch does not depend on the type of window (tests/test_hops.py).
 
 Checked at the default epochs (16 s, 75 %) and the original NEURAL's (64 s, 50 %).
 
@@ -123,8 +125,8 @@ def test_hamm_and_rect_hops_differ_only_for_odd_epoch_lengths(Fs, odd):
     """Why the shared count matters: at the original 50 % overlap the two
     window types' hops differ by one sample exactly when the epoch length in
     samples is odd."""
-    hop_rect, L_epoch, dum = utils.gen_epoch_window(50, 64, "rect", Fs)
-    hop_hamm = utils.gen_epoch_window(50, 64, "hamm", Fs)[0]
+    hop_rect, L_epoch, dum = utils.gen_epoch_window(50, 64, "rect", Fs, hop_rule="original")
+    hop_hamm = utils.gen_epoch_window(50, 64, "hamm", Fs, hop_rule="original")[0]
     assert (L_epoch % 2 == 1) is odd
     assert (hop_rect != hop_hamm) is odd
 
@@ -134,8 +136,8 @@ def test_hamm_and_rect_hops_differ_only_for_odd_epoch_lengths(Fs, odd):
 def test_hamm_and_rect_hops_at_the_default_epochs(Fs, differ):
     """The same at the default 16 s and 75 %: they differ exactly when the
     epoch length in samples is a multiple of 4 plus 1."""
-    hop_rect, L_epoch, dum = utils.gen_epoch_window(75, 16, "rect", Fs)
-    hop_hamm = utils.gen_epoch_window(75, 16, "hamm", Fs)[0]
+    hop_rect, L_epoch, dum = utils.gen_epoch_window(75, 16, "rect", Fs, hop_rule="original")
+    hop_hamm = utils.gen_epoch_window(75, 16, "hamm", Fs, hop_rule="original")[0]
     assert (L_epoch % 4 == 1) is differ
     assert hop_rect - hop_hamm == (1 if differ else 0)
 
@@ -145,7 +147,7 @@ def test_odd_epoch_length_no_longer_fails():
     epochs; the old 'hamm' count gave 3 rows and generate_all_features failed."""
     Fs, N = 63.93, 6137
     params = settings(ORIGINAL)
-    hop_hamm, L_epoch, dum = utils.gen_epoch_window(50, 64, "hamm", Fs)
+    hop_hamm, L_epoch, dum = utils.gen_epoch_window(50, 64, "hamm", Fs, hop_rule="original")
     assert int(np.ceil((N - (L_epoch - hop_hamm)) / hop_hamm)) == 3  # the old count
     assert epochs(N, Fs, params) == 2
     rng = np.random.default_rng(7)

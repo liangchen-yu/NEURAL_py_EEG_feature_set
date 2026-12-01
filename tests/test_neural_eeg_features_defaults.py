@@ -111,10 +111,11 @@ def known_failure(case, feature, error):
     pair leave them different numbers of windows, which gen_cross_spectrum
     cannot multiply (7 and 8 with 64 s epochs); reported by main_connectivity
     as "Feature function not found". With 3d's 16 s epochs the numbers are 1
-    and 2, which numpy broadcasts: the values are then wrong instead (an
-    AssertionError here), and the error can come back with other windows
-    (3f). The reference package excludes a pair with NaN from that epoch
-    (step 5)."""
+    and 2, which numpy broadcasts, and since the hop change such a pair is NaN
+    (the shorter channel has one window): values differ from the reference
+    package's (an AssertionError here) and the error can come back with other
+    windows (3f). The reference package excludes a pair with NaN from that
+    epoch (step 5)."""
     known = KNOWN_FAILURES.get((case, feature))
     if known is None:
         return None

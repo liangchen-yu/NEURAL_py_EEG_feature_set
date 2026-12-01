@@ -60,7 +60,7 @@ def connectivity(x, labels, feature, params=None):
     NEURAL's (neural_outputs.original_settings()), with which the values
     below were recorded."""
     if params is None:
-        params = neural_outputs.original_settings()["connectivity"]
+        params = neural_outputs.original_group("connectivity")
     with warnings.catch_warnings():
         # NEURAL's own DeprecationWarnings (e.g. "left or right channel?") are not tested here
         warnings.simplefilter("ignore", DeprecationWarning)
@@ -104,7 +104,7 @@ def whole_spectrum_bsi(eeg, left, right):
     """BSI averaged over every frequency of the two channels' spectra (no band
     selection): what the old code returned for a band of only the 0 Hz bin."""
     spectra = [spectral_features.gen_spectrum(channels(eeg, [name])[0][0], FS,
-                                              neural_outputs.original_settings()["connectivity"], 1)[0]
+                                              neural_outputs.original_group("connectivity"), 1)[0]
                for name in (left, right)]
     return np.nanmean(np.abs((spectra[0] - spectra[1]) / (spectra[0] + spectra[1])))
 
@@ -121,7 +121,7 @@ def test_bsi_one_left_channel_band_at_0_hz(eeg, order):
     tests/neural_outputs.py (rtol 1e-9, atol 1e-12; NaN must match NaN).
     Exact bytes are not required, because they differ across machines
     (rounding in the last bits)."""
-    params = neural_outputs.original_settings()["connectivity"]
+    params = neural_outputs.original_group("connectivity")
     params["freq_bands"] = [[0, 0.1]]
     x, labels = channels(eeg, ONE_LEFT_TWO_RIGHT[order])
     result = connectivity(x, labels, "connectivity_BSI", params)
@@ -150,7 +150,7 @@ def test_no_labels_warns_and_returns_nan_per_band(eeg, names, feature):
 def test_no_left_right_pairs_gives_nan_per_band(eeg, n_bands, feature):
     """Only left channels, so no pairs (MATLAB c521173): one NaN per
     frequency band. Before, always 4 NaN values, whatever the number of bands."""
-    params = neural_outputs.original_settings()["connectivity"]
+    params = neural_outputs.original_group("connectivity")
     params["freq_bands"] = params["freq_bands"][:n_bands]
     x, labels = channels(eeg, ["C3_O1", "C3_T3", "F3_C3"])
     result = connectivity(x, labels, feature, params)

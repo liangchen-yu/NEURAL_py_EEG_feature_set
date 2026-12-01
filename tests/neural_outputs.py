@@ -127,7 +127,16 @@ def original_settings():
     params['EPOCH_LENGTH'] = 64
     params['EPOCH_OVERLAP'] = 50
     params['EPOCH_IGNORE_PRC_NANS'] = 50
+    params['HOP_RULE'] = 'original'  # a setting this repository added: the original's hops
     return params
+
+
+def original_group(group):
+    """One group of original_settings(), for calling its feature function
+    directly: generate_all_features gives a group the hop rule of the settings
+    (NEURAL_parameters.group_settings); a direct call must do so itself."""
+    params = original_settings()
+    return dict(params[group], HOP_RULE=params['HOP_RULE'])
 
 
 # The original's FEATURE_SET_ALL (commit 78c9425), in its order: 30 names.

@@ -76,7 +76,8 @@ def test_default_windows():
 
 
 def test_the_original_windows_stay_selectable():
-    original = neural_outputs.original_settings()["spectral"]
+    original = neural_outputs.original_group("spectral")
+    assert original["HOP_RULE"] == "original"
     assert [original[k] for k in ("L_window", "window_type", "overlap", "n_fft")] == [2, "hamm", 50, None]
     NEURAL_parameters.check_parameters(neural_outputs.original_settings())
 
@@ -90,9 +91,9 @@ def test_which_features_use_the_windows(feature, method, windowed, monkeypatch):
     calls = []
     real = spectral_features.gen_STFT
 
-    def recording(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0, n_fft=None):
+    def recording(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0, n_fft=None, hop_rule="reference"):
         calls.append((L_window, window_type, overlap, n_fft))
-        return real(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC, n_fft)
+        return real(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC, n_fft, hop_rule)
 
     monkeypatch.setattr(spectral_features, "gen_STFT", recording)
     value(feature, method=method)
@@ -156,58 +157,52 @@ def test_values_are_the_reference_package_s(method, feature):
 # (rate, window samples, the reference's hop, its windows in a 16 s epoch)
 REFERENCE_HOPS = [(64, 256, 64, 13), (100, 400, 100, 13), (128, 512, 128, 13), (250, 1000, 250, 13),
                   (256, 1024, 256, 13), (1000, 4000, 1000, 13), (1024, 4096, 1024, 13), (64.1, 256, 64, 13)]
-# the same, then NEURAL's hop and windows
+# the same, then the hop and windows of the original rule
 DIFFERENT_HOPS = [(63.93, 255, 63, 13, 64, 12), (63.5, 254, 63, 13, 64, 12), (99.9, 399, 99, 13, 100, 12),
                   (127.99, 511, 127, 13, 128, 13)]
 
 
-def hop_and_windows(rate):
-    hop, size, window = utils.gen_epoch_window(75, 4, "blackmanharris", rate, 1)
+def hop_and_windows(rate, rule="reference"):
+    hop, size, window = utils.gen_epoch_window(75, 4, "blackmanharris", rate, 1, rule)
     S, n_fft, f_scale, window = spectral_features.gen_STFT(np.ones(int(np.floor(16 * rate))), 4, "blackmanharris", 75,
-                                                           rate, n_fft=8192)
+                                                           rate, n_fft=8192, hop_rule=rule)
     return size, int(hop), S.shape[0]
 
 
 @pytest.mark.parametrize("rate, size, hop, windows", REFERENCE_HOPS)
 def test_hop_is_the_reference_package_s(rate, size, hop, windows):
-    assert hop_and_windows(rate) == (size, hop, windows)
+    """Both hop rules at these rates."""
+    assert hop_and_windows(rate) == hop_and_windows(rate, "original") == (size, hop, windows)
 
 
 def test_hop_at_whole_number_rates_is_the_reference_package_s():
     """max(1, int(size - size * 75 / 100)), its spectral.spectral_hop: one second."""
     for rate in range(1, 1025):
-        hop, size, window = utils.gen_epoch_window(75, 4, "blackmanharris", rate, 1)
-        assert hop == max(1, int(size - size * 75 / 100)) == rate
+        for rule in ("reference", "original"):
+            hop, size, window = utils.gen_epoch_window(75, 4, "blackmanharris", rate, 1, rule)
+            assert hop == max(1, int(size - size * 75 / 100)) == rate
 
 
 @pytest.mark.parametrize("rate, size, reference_hop, reference_windows, hop, windows", DIFFERENT_HOPS)
-def test_known_hop_difference_at_non_integer_rates(rate, size, reference_hop, reference_windows, hop, windows):
-    """The PSD hop ceil((size - 1) * 0.25) is one sample longer than the
-    reference package's int(size - size * 0.75) when the window has 4k + 2 or
-    4k + 3 samples, which happens only at non-integer rates. A deferred
-    difference (docs/CHANGES_vs_neural_eeg_features_0.6.1.md, section 9)."""
-    assert hop_and_windows(rate) == (size, hop, windows)
+def test_hop_rules_at_non_integer_rates(rate, size, reference_hop, reference_windows, hop, windows):
+    """The default hop is the reference package's, int(size - size * 0.75). The
+    original one, ceil((size - 1) * 0.25), is a sample longer when the window
+    has 4k + 2 or 4k + 3 samples, which happens only at non-integer rates."""
+    assert hop_and_windows(rate) == (size, reference_hop, reference_windows)
+    assert hop_and_windows(rate, "original") == (size, hop, windows)
     assert hop == reference_hop + 1 == max(1, int(size - size * 75 / 100)) + 1 and windows <= reference_windows
     assert size % 4 in (2, 3)
 
 
 @pytest.mark.parametrize("feature", SPECTRAL)
-def test_the_hop_is_the_only_difference_at_63_93_hz(feature, monkeypatch):
-    """With the reference package's hop put in place (in memory), one epoch at
-    63.93 Hz gives its values; without it, the features made from windows
-    differ."""
+def test_values_at_63_93_hz_are_the_reference_package_s(feature):
+    """One epoch at 63.93 Hz. With the original hop rule, the features made
+    from windows differ (whole recordings: tests/test_hops.py)."""
     expected = REFERENCE_VALUES["PSD", 63.93][feature]
     x = EPOCH[:1022]
-    if feature in WINDOWED:
-        assert not np.allclose(value(feature, x, 63.93), expected, rtol=1e-6, atol=0)
-    real = utils.gen_epoch_window
-
-    def reference_hop(overlap, length, kind, Fs, GEN_PSD=None):
-        hop, size, window = real(overlap, length, kind, Fs, GEN_PSD)
-        return (max(1, int(size - size * overlap / 100)) if GEN_PSD else hop), size, window
-
-    monkeypatch.setattr(utils, "gen_epoch_window", reference_hop)
     np.testing.assert_allclose(value(feature, x, 63.93), expected, rtol=neural_outputs.RTOL, atol=neural_outputs.ATOL)
+    original = value(feature, x, 63.93, HOP_RULE="original")
+    assert np.allclose(original, expected, rtol=1e-6, atol=0) == (feature not in WINDOWED)
 
 
 # ---------------------------------------------------------------------------
@@ -223,7 +218,7 @@ def test_spectrum_is_the_padded_welch_psd(method, n_fft, scaled):
     an even FFT length, at the Nyquist frequency."""
     hop, window = (64, np.asarray(utils.gen_epoch_window(75, 4, "blackmanharris", 64, 1)[2]))
     if method == "bartlett-PSD":
-        hop, window = 255, np.ones(256)
+        hop, window = 256, np.ones(256)  # disjoint windows (the original hop rule: 255)
     frames = np.stack([EPOCH[k:k + 256] for k in range(0, 1024 - 256 + 1, hop)])
     length = 256 if n_fft is None else n_fft
     power = np.abs(np.fft.rfft(np.hstack([frames * window, np.zeros((len(frames), length - 256))]))) ** 2

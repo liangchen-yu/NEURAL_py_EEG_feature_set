@@ -172,10 +172,12 @@ def test_same_as_the_old_rule_without_the_padded_epoch(Fs, epochs):
 @pytest.mark.parametrize("length", [16, 64])
 @pytest.mark.parametrize("overlap", [50, 75])
 def test_hop_matches_the_reference_package(Fs, length, overlap):
-    """The hop is unchanged; it equals the reference package's
-    size - int(size * overlap // 100) (extraction._epochs)."""
-    hop, L, dum = utils.gen_epoch_window(overlap, length, "rect", Fs)
-    assert hop == L - int(L * overlap // 100)
+    """At these overlaps both hop rules give the reference package's
+    size - int(size * overlap // 100) (extraction._epochs); other overlaps
+    are in tests/test_hops.py."""
+    for rule in ("reference", "original"):
+        hop, L, dum = utils.gen_epoch_window(overlap, length, "rect", Fs, hop_rule=rule)
+        assert hop == L - int(L * overlap // 100)
 
 
 @pytest.mark.parametrize("epochs, seconds, message", [

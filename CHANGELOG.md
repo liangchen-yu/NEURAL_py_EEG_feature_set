@@ -18,8 +18,8 @@ neural_eeg_features 0.6.1, seven features were removed, `amplitude_skew` and
 independently, and only complete epochs are used, which changes the epoch-based features of
 recordings that do not end on an epoch boundary; and default settings are changed to the
 reference package's, so far for rEEG, the epochs (16 s with 75 % overlap) and the spectral
-windows (4 s Blackman-Harris, 75 % overlap, 4096-point FFT), which changes
-the default values of all these features (see "Changes to match neural_eeg_features 0.6.1").
+windows (4 s Blackman-Harris, 75 % overlap, 4096-point FFT), and the hops between windows,
+which changes the default values of all these features (see "Changes to match neural_eeg_features 0.6.1").
 With the original settings passed as `params`, the results are those described above.
 
 ### Changes to match neural_eeg_features 0.6.1
@@ -289,7 +289,8 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     (with two later measurements).
   - Interim, until the connectivity windows (3f) and the missing-data rules (step 5) follow:
     at 64 Hz the coherence threshold is 0.95. Missing samples can give zero coherence or unequal
-    window counts. At 63.93 Hz even clean epochs can give zero coherence in every band.
+    window counts, and at 63.93 Hz even clean epochs can give zero coherence in every band
+    (both until the hop change below).
     Connectivity can fail when a gap fills an epoch in one channel (with three or more channels)
     or when staggered gaps leave a pair with no shared samples.
     `tests/test_params.py` records these; details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`,
@@ -315,9 +316,9 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     with NaN passes too, by coincidence (the median hides the step 5 difference). Largest relative
     difference 3.8e-15; below 1e-13 with other FFT algorithms, CPU features, library
     versions and perturbed inputs (tolerance 1e-9).
-  - Known difference, deferred: at non-integer rates where the 4 s window has 4k + 2 or 4k + 3
-    samples (63.93 Hz: 255), the PSD hop is one sample longer than the reference package's, and
-    these four features differ (63.93 Hz: up to 10 % in a summary). Whole-number rates are equal.
+  - At non-integer rates where the 4 s window has 4k + 2 or 4k + 3 samples (63.93 Hz: 255), the PSD
+    hop was one sample longer than the reference package's, and these four features differed
+    (63.93 Hz: up to 10 % in a summary), until the hop change below.
   - Timed in the same runs, the 19 non-IBI features take 4.4 times as long as at the original
     settings for 300 s (single runs 3.9–5.3; 3d: 3.8), and 4.0 times for 60 min (3d: 3.5).
   - NumPy numbers in the settings, and as the sampling frequency, are converted to Python numbers
@@ -326,6 +327,28 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     round. Python numbers give the same results as before. New: `tests/test_numpy_numbers.py`.
   - New: `tests/test_spectral_windows.py`. Details in
     `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 9.
+- **Hops and window counts of the reference package**: **default `connectivity_BSI` and
+  `connectivity_coh_mean` values change at every rate** (the Bartlett windows no longer overlap by
+  one sample), **and the four windowed spectral features at some non-integer rates** (63.93 Hz: hop
+  63 instead of 64). Every other output is bit-identical.
+  - New `params['HOP_RULE'] = 'reference'` for every kind of window: ordinary epochs
+    `size - int(size * overlap // 100)`, spectral and connectivity windows
+    `max(1, int(size - size * overlap / 100))`, rEEG's range windows
+    `max(1, int(np.ceil(base * (1 - overlap / 100))))` (`utils.hop_length`). `'original'` keeps the
+    original NEURAL's hops and all stored outputs bit for bit, also at non-integer rates. A complete
+    `params` dictionary now needs the key; a feature function called directly uses `'reference'`
+    unless its settings have a `HOP_RULE` (`NEURAL_parameters.group_settings`).
+  - The analytic coherence threshold uses the actual number of windows (of the shorter channel,
+    where NaN were removed); with fewer than two the pair is NaN, without the former
+    divide-by-zero warning and zero coherence. At 63.93 Hz clean epochs now have coherence.
+  - At the defaults the six spectral features agree with the reference package to 3.8e-15 relative at
+    ten rates (63.93 Hz included), and, with the same Bartlett windows, BSI and coherence to 1.2e-15.
+    At 100 Hz with 44 % overlap, 2,496 samples have two 16 s epochs (starts 0 and 896), as there.
+  - With `'reference'`, spectral, connectivity and rEEG windows of less than two samples or with an
+    overlap outside 0-99 % raise `ValueError` naming the setting (before: `Feature function not found`,
+    `ZeroDivisionError`, or accepted if negative).
+  - Runtime unchanged within noise. New: `tests/test_hops.py`. Details in
+    `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 10.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

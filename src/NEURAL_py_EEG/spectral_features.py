@@ -80,6 +80,23 @@ def _fft_length(n_fft, name):
     return int(n_fft)
 
 
+def uses_windows(feat_name, params_st):
+    """True if the spectral feature feat_name is made from windows:
+    spectral_diff, and those of METHOD_FEATURES unless 'method' is
+    'periodogram' (spectral_power and spectral_relative_power never are)."""
+    return feat_name == "spectral_diff" or (feat_name in METHOD_FEATURES
+                                            and params_st["method"].lower() != "periodogram")
+
+
+def check_spectral_windows(feat_name, params_st, Fs):
+    """Raise ValueError naming params['spectral']['L_window'] or ['overlap']
+    unless the windows are usable (NEURAL_parameters.check_windows), for the
+    features that use them. generate_all_features and main_spectral call it
+    before any spectrum is computed."""
+    if uses_windows(feat_name, params_st):
+        NEURAL_parameters.check_windows(params_st, "spectral", Fs)
+
+
 def check_fft_length(feat_name, params_st, Fs):
     """Raise ValueError naming params['spectral']['n_fft'] unless it can be used
     for the spectral feature feat_name, with the limits of
@@ -93,8 +110,7 @@ def check_fft_length(feat_name, params_st, Fs):
     n_fft = _fft_length(params_st.get("n_fft"), "params['spectral']['n_fft']")
     if n_fft is None:
         return
-    windowed = feat_name == "spectral_diff" or (feat_name in METHOD_FEATURES
-                                                and params_st["method"].lower() != "periodogram")
+    windowed = uses_windows(feat_name, params_st)
     # floor(L_window * Fs) > n_fft, without a floor of NaN
     L_window, Fs = NEURAL_parameters.plain_number(params_st["L_window"]), NEURAL_parameters.plain_number(Fs)
     if windowed and L_window * Fs >= n_fft + 1:
@@ -118,7 +134,8 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
         param_st      - parameter structure (with window length, window type, overlap,
                         frequency bands, total frequency band, and method; and, if it
                         has one, the FFT length 'n_fft' of the PSD methods, see
-                        gen_STFT: the periodogram is never padded)
+                        gen_STFT: the periodogram is never padded; and the hop rule
+                        'HOP_RULE', default 'reference')
         SCALE_PSD     - scale PSD by factor of 2 (expect DC and Nyquist)? (0=no [default]
                         or 1=yes)
         total_band    - compute itotal_bandpass from param_st['total_freq_bands']
@@ -166,6 +183,7 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
     window_type = param_st["window_type"]
     overlap = param_st["overlap"]
     n_fft = param_st.get("n_fft")
+    hop_rule = NEURAL_parameters.hop_rule(param_st)
     spec_method = param_st["method"].lower()
 
     # remove nans
@@ -184,7 +202,7 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
         # Welch PSD
         # ---------------------------------------------------------------------
         S_stft, Nfreq, f_scale, win_epoch = gen_STFT(
-            x, L_window, window_type, overlap, Fs, n_fft=n_fft
+            x, L_window, window_type, overlap, Fs, n_fft=n_fft, hop_rule=hop_rule
         )
         pxx = np.nanmean(S_stft, 0)
         # N = len(pxx)
@@ -198,7 +216,7 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
         # Welch PSD with median instead of mean
         # ---------------------------------------------------------------------
         S_stft, Nfreq, f_scale, win_epoch = gen_STFT(
-            x, L_window, window_type, overlap, Fs, n_fft=n_fft
+            x, L_window, window_type, overlap, Fs, n_fft=n_fft, hop_rule=hop_rule
         )
         pxx = np.nanmedian(S_stft, 0)
         # N = len(pxx) # Need to verify this
@@ -250,7 +268,7 @@ def gen_spectrum(x, Fs, param_st, SCALE_PSD=0, total_band=True):
     return pxx, itotal_bandpass, f_scale, Nfreq, fp
 
 
-def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0, n_fft=None):
+def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0, n_fft=None, hop_rule="reference"):
     """
     gen_STFT: Short-time Fourier transform (or spectrogram)
     Syntax: S_stft,Nfreq,f_scale,win_epoch = spectral_features.gen_STFT(x,L_window,window_type,overlap,Fs)
@@ -267,6 +285,8 @@ def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0, n_fft=None):
                    per Hz). Default None: the window length (no padding). Anything
                    but None or a whole number of at least 2, or a length below the
                    window length, raises ValueError
+        hop_rule     - params['HOP_RULE']: 'reference' (default; the hop of
+                   neural_eeg_features 0.6.1) or 'original' (utils.gen_epoch_window)
     Outputs:
         S_stft     - spectrogram
         Nfreq      - length of FFT (n_fft, or the window length)
@@ -300,7 +320,7 @@ def gen_STFT(x, L_window, window_type, overlap, Fs, STFT_OR_SPEC=0, n_fft=None):
     n_fft = _fft_length(n_fft, "n_fft")
     Fs = NEURAL_parameters.plain_number(Fs)
     L_hop, L_epoch, win_epoch = utils.gen_epoch_window(
-        overlap, L_window, window_type, Fs, 1
+        overlap, L_window, window_type, Fs, 1, hop_rule=hop_rule
     )
 
     N = len(x)
@@ -474,7 +494,8 @@ def spectral_diff(x, Fs, feat_name, params_st):
     """
     # a) generate spectrogram
     S_stft, Nfreq, f_scale, dum = gen_STFT(
-        x, params_st["L_window"], params_st["window_type"], params_st["overlap"], Fs, n_fft=params_st.get("n_fft")
+        x, params_st["L_window"], params_st["window_type"], params_st["overlap"], Fs, n_fft=params_st.get("n_fft"),
+        hop_rule=NEURAL_parameters.hop_rule(params_st)
     )
 
     N_epochs, M = S_stft.shape
@@ -571,13 +592,13 @@ def main_spectral(x, Fs, feat_name, params=None):
     if params is None:
         params = NEURAL_parameters.NEURAL_parameters()
         if "spectral" in params:
-            params = params["spectral"]
+            params = NEURAL_parameters.group_settings(params, "spectral")
         else:
             raise ValueError("No default parameters found")
     elif len(params) == 0:
         params = NEURAL_parameters.NEURAL_parameters()
         if "spectral" in params:
-            params = params["spectral"]
+            params = NEURAL_parameters.group_settings(params, "spectral")
         else:
             raise ValueError("No default parameters found")
     # Reject unusable bands before computing (as neural_eeg_features 0.6.1),
@@ -589,6 +610,7 @@ def main_spectral(x, Fs, feat_name, params=None):
     if feat_name in TOTAL_BAND_FEATURES and "total_freq_bands" in params:
         total = params["total_freq_bands"]
         check_band(total[0], total[1], Fs, "spectral total_freq_bands")
+    check_spectral_windows(feat_name, params, Fs)
     check_fft_length(feat_name, params, Fs)
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
 

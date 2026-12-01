@@ -103,7 +103,8 @@ every level, with values of the same kind (number, text, list or dictionary); ot
 `ValueError` names the setting (`NEURAL_parameters.check_parameters`), before anything is
 computed. Each feature group reads its own settings (`params['spectral']`, `['amplitude']`,
 `['rEEG']`, `['FD']`, `['connectivity']`) and the epochs `params['EPOCH_LENGTH']`,
-`['EPOCH_OVERLAP']` and `['EPOCH_IGNORE_PRC_NANS']`. A given `feat_set` decides which
+`['EPOCH_OVERLAP']` and `['EPOCH_IGNORE_PRC_NANS']`; `params['HOP_RULE']` applies to every
+kind of window. A given `feat_set` decides which
 features are computed and which columns there are; `params['FEATURE_SET_ALL']` is the
 feature set when `feat_set` is not given (and orders the columns). Every requested name must
 be one of the 23 supported features (`NEURAL_parameters.SUPPORTED_FEATURES`), else
@@ -155,14 +156,19 @@ at least 2 and, only for the features that use a window (those four; with the me
 limits the four windowed spectral features, and so a default call, to rates below 1024.25 Hz; use
 `None` or a longer `n_fft` above. The other changes are to come (the connectivity windows).
 
-At non-integer sampling rates these four features can differ from neural_eeg_features 0.6.1: at
-63.93 Hz the hop between windows is 64 samples here and 63 there. At whole-number rates the hops
-are equal. This is a known, deferred difference.
+The hop between windows follows neural_eeg_features 0.6.1 for every kind of window
+(`params['HOP_RULE'] = 'reference'`): the ordinary epochs, the spectral and connectivity windows
+and rEEG's range windows. `'original'` gives the original NEURAL's hops, which differ for the
+Bartlett windows (by one sample), at some non-integer sampling rates (a 4 s window at 63.93 Hz:
+64 samples instead of 63) and at some overlaps. The rule also sets the number of windows in the
+analytic coherence threshold: the actual number, or the original's nominal one. With `'reference'`
+the spectral, connectivity and rEEG windows must be at least two samples long and overlap by 0 to
+99 %; otherwise `ValueError` names the setting. Any other rule raises `ValueError`.
 
 Two effects of the 16 s epochs are temporary. Until the connectivity windows change in step 3f,
-the default `connectivity_coh_mean` is unreliable. At 64 Hz its threshold counts just two 8 s
-Bartlett windows. At 63.93 Hz it counts only one, even on clean data. All four bands were zero
-in every row of a clean 300 s recording. Until the missing-data rules change in step 5, a gap
+the default `connectivity_coh_mean` is unreliable: an epoch has just two 8 s Bartlett windows, so
+its threshold is 0.95, and a pair with a channel that misses any sample has one, so that it is NaN
+there. Until the missing-data rules change in step 5, a gap
 that fills an epoch in one channel can make a default call fail (with three or more channels;
 with two, such an epoch is skipped). Staggered gaps can also cause
 a failure. At 64 Hz, gaps at 40–48 s and 48–56 s in opposite channels of a pair left each
@@ -182,6 +188,7 @@ settings step 3 changes (each change of step 3 adds its settings here):
 ```
   params = NEURAL_parameters.NEURAL_parameters()
   params['EPOCH_LENGTH'], params['EPOCH_OVERLAP'] = 64, 50
+  params['HOP_RULE'] = 'original'
   params['spectral'].update(L_window=2, overlap=50, window_type='hamm', n_fft=None)
   params['connectivity'].update(method='bartlett-PSD', L_window=8, overlap=75, window_type='hamm')
   # rEEG: the four common bands, on the ordinary epochs
@@ -416,7 +423,8 @@ No default parameter was changed. Results differ from the original only:
   128 s windows with 50 % overlap; the rEEG features need at least 128 s) and the epochs (16 s
   with 75 % overlap instead of 64 s with 50 %; the features other than rEEG and IBI need at
   least 16 s) and the spectral windows (4 s Blackman-Harris with 75 % overlap and a 4096-point FFT
-  instead of 2 s Hamming with 50 %; for the four windowed spectral features), and epoch lengths,
+  instead of 2 s Hamming with 50 %; for the four windowed spectral features) and the hops between
+  windows and the window count of the coherence threshold (`params['HOP_RULE']`), and epoch lengths,
   overlaps and FFT lengths that cannot be used raise `ValueError`; with the original
   settings passed as `params` (see "All default parameters" above) the results are those
   above, as the tests check. rEEG's log-linear scaling (`APPLY_LOG_LINEAR_SCALE`, off by

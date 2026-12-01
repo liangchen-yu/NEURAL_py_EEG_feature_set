@@ -22,7 +22,7 @@ def mat_percentile(x, q):
     return np.interp(q, np.linspace(1 / (2 * n), (2 * n - 1) / (2 * n), n), y)
 
 
-def gen_rEEG(data, win_overlap, win_length, win_type, fs, APPLY_LOG_LINEAR_SCALE):
+def gen_rEEG(data, win_overlap, win_length, win_type, fs, APPLY_LOG_LINEAR_SCALE, hop_rule="reference"):
     """
     (list) -> list
 
@@ -32,11 +32,12 @@ def gen_rEEG(data, win_overlap, win_length, win_type, fs, APPLY_LOG_LINEAR_SCALE
 
     Note important to load and use parameters correctly: win_length and win_overlap are those of the range windows
     (params['rEEG']['L_window'] and ['overlap'], 2 s and 0 % by default), not of the epoch or rEEG window that data
-    holds (params['EPOCH_LENGTH'], 16 s by default, or params['rEEG']['EPOCH_LENGTH'], 128 s)
+    holds (params['EPOCH_LENGTH'], 16 s by default, or params['rEEG']['EPOCH_LENGTH'], 128 s). hop_rule is
+    params['HOP_RULE'] (utils.gen_epoch_window).
 
     """
     L_hop, L_epoch, win_epoch = utils.gen_epoch_window(
-        win_overlap, win_length, win_type, fs
+        win_overlap, win_length, win_type, fs, hop_rule=hop_rule, hop_of="range"
     )
     N = len(data)
     N_epochs = math.floor((N - (L_epoch - L_hop)) / L_hop)
@@ -171,18 +172,19 @@ def main_rEEG(x, Fs, feat_name, params=None):
     if params is None:
         params = NEURAL_parameters.NEURAL_parameters()
         if "rEEG" in params:
-            params = params["rEEG"]
+            params = NEURAL_parameters.group_settings(params, "rEEG")
         else:
             raise ValueError("No default parameters found")
     elif len(params) == 0:
         params = NEURAL_parameters.NEURAL_parameters()
         if "rEEG" in params:
-            params = params["rEEG"]
+            params = NEURAL_parameters.group_settings(params, "rEEG")
         else:
             raise ValueError("No default parameters found")
 
     # Before any window arithmetic (gen_rEEG's).
     NEURAL_parameters.check_window_overlap(params["overlap"], "params['rEEG']['overlap']")
+    NEURAL_parameters.check_windows(params, "rEEG", Fs)
 
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
     freq_bands = params["freq_bands"]
@@ -219,6 +221,7 @@ def main_rEEG(x, Fs, feat_name, params=None):
             params["window_type"],
             Fs,
             params["APPLY_LOG_LINEAR_SCALE"],
+            NEURAL_parameters.hop_rule(params),
         )
 
         try:

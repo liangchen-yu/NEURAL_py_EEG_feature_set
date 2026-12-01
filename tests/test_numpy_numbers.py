@@ -118,8 +118,9 @@ def test_float16_window_of_exactly_the_fft_length(feature, n_fft, Fs):
 @pytest.mark.parametrize("psd", [None, 1])
 @pytest.mark.parametrize("kind", KINDS)
 def test_int8_window_is_not_empty(kind, psd):
-    hop, size, window = strict(lambda: utils.gen_epoch_window(kind(75), kind(4), "hamm", 64, psd))
-    assert (hop, size, len(window)) == (64, 256, 256) and type(hop) is type(size) is int
+    for rule in P.HOP_RULES:
+        hop, size, window = strict(lambda: utils.gen_epoch_window(kind(75), kind(4), "hamm", 64, psd, rule))
+        assert (hop, size, len(window)) == (64, 256, 256) and type(hop) is type(size) is int
 
 
 # ---------------------------------------------------------------------------
@@ -141,8 +142,9 @@ def test_helpers_with_numpy_numbers(Fs, length, overlap):
         params = settings(EPOCH_LENGTH=length, EPOCH_OVERLAP=overlap)
         reeg = settings(rEEG__EPOCH_LENGTH=length, rEEG__L_window=1,
                         rEEG__EPOCH_OVERLAP=overlap)
-        out = [utils.gen_epoch_window(overlap, length, kind, Fs, psd)
-               for kind in ("rect", "hamm", "hann", "blackmanharris") for psd in (None, 1)]
+        out = [utils.gen_epoch_window(overlap, length, kind, Fs, psd, rule, hop_of)
+               for kind in ("rect", "hamm", "hann", "blackmanharris") for psd in (None, 1) for rule in P.HOP_RULES
+               for hop_of in (None, "range")]
         out += [G.epoch_count(n, Fs, length, overlap), G.overlap_epochs(x[:20 * int(Fs)], Fs, length, overlap)
                 if length <= 16 else 0, str(G.shorter_than_one_epoch(n, Fs, length, overlap)),
                 G.get_max_num_epochs(params, n, Fs)]

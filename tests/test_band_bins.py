@@ -94,7 +94,7 @@ def feature(name, x, bands=None, total=None, Fs=FS, **settings):
     """One feature through NEURAL's own entry points (main_spectral or
     main_connectivity), with a fresh copy of the original settings."""
     group = "connectivity" if name.startswith("connectivity") else "spectral"
-    params = neural_outputs.original_settings()[group]
+    params = neural_outputs.original_group(group)
     if bands is not None:
         params["freq_bands"] = [list(b) for b in bands]
     if total is not None:
@@ -334,7 +334,7 @@ def test_unused_total_band_does_not_affect_other_features(name):
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         through_main = feature(name, signals(), total=[float("nan"), float("nan")])
-        params = neural_outputs.original_settings()["spectral"]
+        params = neural_outputs.original_group("spectral")
         params["total_freq_bands"] = [float("nan"), float("nan")]
         function = getattr(spectral_features, name)
         direct = np.asarray(function(signals()[0].copy(), FS, name, params), float)
@@ -353,7 +353,7 @@ def test_total_band_must_be_finite(name, total):
     message = r"spectral total_freq_bands \[.*\] Hz: the edges must be finite numbers"
     with pytest.raises(ValueError, match=message):
         feature(name, signals(), total=total)
-    params = neural_outputs.original_settings()["spectral"]
+    params = neural_outputs.original_group("spectral")
     params["total_freq_bands"] = total
     function = spectral_features.spectral_power if name == "spectral_relative_power" else \
         spectral_features.spectral_edge_frequency
@@ -373,7 +373,7 @@ def test_edge_frequency_needs_no_freq_bands():
     """The spectral edge frequency uses only the total band: without a
     'freq_bands' key it gives the value of the code before this change
     (commit bac1c62: 27.5 Hz for this signal)."""
-    params = neural_outputs.original_settings()["spectral"]
+    params = neural_outputs.original_group("spectral")
     del params["freq_bands"]
     value = spectral_features.main_spectral(signals()[0].copy(), FS, "spectral_edge_frequency", params)
     assert value == 27.5
@@ -382,7 +382,7 @@ def test_edge_frequency_needs_no_freq_bands():
 
 @pytest.mark.parametrize("name", [f for f in SPECTRAL_FEATURES if f in spectral_features.BAND_FEATURES])
 def test_band_features_need_freq_bands(name):
-    params = neural_outputs.original_settings()["spectral"]
+    params = neural_outputs.original_group("spectral")
     del params["freq_bands"]
     with pytest.raises(KeyError):
         spectral_features.main_spectral(signals()[0].copy(), FS, name, params)
@@ -474,7 +474,7 @@ def test_coherence_uses_the_exact_fft_length(monkeypatch):
         return real(low, high, n_fft, Fs)
 
     def coherence(Fs):
-        params = neural_outputs.original_settings()["connectivity"]
+        params = neural_outputs.original_group("connectivity")
         params["L_window"] = 2.1
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)  # NEURAL's own channel warnings
@@ -493,7 +493,7 @@ def test_coherence_uses_the_exact_fft_length(monkeypatch):
 
 def test_gen_coherence_still_returns_five_values():
     x = signals()
-    params = neural_outputs.original_settings()["connectivity"]
+    params = neural_outputs.original_group("connectivity")
     assert len(connectivity_features.gen_coherence(x[0], x[1], FS, params)) == 5
 
 

@@ -26,6 +26,28 @@ def mat_percentile(x, q):
     return np.interp(q, np.linspace(1 / (2 * n), (2 * n - 1) / (2 * n), n), y)
 
 
+def check_connectivity_windows(feat_name, params_st, Fs):
+    """Raise ValueError naming params['connectivity']['L_window'] or ['overlap']
+    unless the windows are usable (NEURAL_parameters.check_windows), for the
+    features that use them: connectivity_coh_mean, and connectivity_BSI unless
+    'method' is 'periodogram'. generate_all_features and main_connectivity
+    call it before any spectrum is computed."""
+    if feat_name == "connectivity_coh_mean" or (feat_name == "connectivity_BSI"
+                                                and params_st["method"].lower() != "periodogram"):
+        NEURAL_parameters.check_windows(params_st, "connectivity", Fs)
+
+
+def coherence_window_count(n, Fs, params_st):
+    """The number of windows that n samples give in the spectra of the
+    coherence, as neural_eeg_features 0.6.1 counts them for its analytic
+    threshold (connectivity.coherence_spectrum, lines 103-105). It is that of
+    gen_STFT with the reference hop rule, except that a signal shorter than
+    the window counts 0 or less (gen_STFT repeats it to fill one window)."""
+    size = int(NEURAL_parameters.plain_number(params_st["L_window"]) * NEURAL_parameters.plain_number(Fs))
+    overlap = 0 if params_st["method"].lower() == "bartlett-psd" else params_st["overlap"]
+    return (n - size) // utils.hop_length(size, overlap, "spectral") + 1
+
+
 def gen_cross_spectrum(x, y, Fs, param_st):
     """
 
@@ -68,12 +90,14 @@ def gen_cross_spectrum(x, y, Fs, param_st):
     # Welch cross - PSD
     # ---------------------------------------------------------------------
     # (an 'n_fft' in param_st is used here as in gen_spectrum; the connectivity
-    # settings have none, so the FFT is as long as the window)
+    # settings have none, so the FFT is as long as the window; the hop rule
+    # likewise)
+    hop_rule = NEURAL_parameters.hop_rule(param_st)
     S_x, Nfreq, f_scale, win_epoch = spectral_features.gen_STFT(
-        x, L_window, window_type, overlap, Fs, 1, n_fft=param_st.get("n_fft")
+        x, L_window, window_type, overlap, Fs, 1, n_fft=param_st.get("n_fft"), hop_rule=hop_rule
     )
     S_y, Nfreq, f_scale, win_epoch = spectral_features.gen_STFT(
-        y, L_window, window_type, overlap, Fs, 1, n_fft=param_st.get("n_fft")
+        y, L_window, window_type, overlap, Fs, 1, n_fft=param_st.get("n_fft"), hop_rule=hop_rule
     )
 
     S_xy = S_x * np.conjugate(S_y)  # check this
@@ -444,10 +468,21 @@ def connectivity_coh(
             # ---------------------------------------------------------------------
             # or if using an analytic method
             # ---------------------------------------------------------------------
-            # number of segments(no overlap with Bartlett PSD)
-            L = np.floor(len(x1) / (Fs * params_st["L_window"]))
+            if NEURAL_parameters.hop_rule(params_st) == "original":
+                # number of segments(no overlap with Bartlett PSD)
+                L = np.floor(len(x1) / (Fs * params_st["L_window"]))
 
-            coh_threshold = 1 - (params_st["coherence_zero_alpha"]) ** (1 / (L - 1))
+                coh_threshold = 1 - (params_st["coherence_zero_alpha"]) ** (1 / (L - 1))
+            else:
+                # The actual number of windows, and NaN for the pair if there
+                # are fewer than two, as neural_eeg_features 0.6.1 (its
+                # connectivity.py, lines 103-108). There both channels have the
+                # same length; here, where NaN are removed from each (until
+                # step 5), the shorter one counts.
+                count = coherence_window_count(min(len(x1), len(x2)), Fs, params_st)
+                if count < 2:
+                    continue
+                coh_threshold = np.float64(1 - params_st["coherence_zero_alpha"] ** (1 / (count - 1)))
 
         elif params_st["coherence_zero_level"].lower == "":
             coh_threshold = np.array([])
@@ -745,17 +780,18 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None):
     if params is None:
         params = NEURAL_parameters.NEURAL_parameters()
         if "connectivity" in params:
-            params = params["connectivity"]
+            params = NEURAL_parameters.group_settings(params, "connectivity")
         else:
             raise ValueError("No default parameters found")
     elif len(params) == 0:
         params = NEURAL_parameters.NEURAL_parameters()
         if "connectivity" in params:
-            params = params["connectivity"]
+            params = NEURAL_parameters.group_settings(params, "connectivity")
         else:
             raise ValueError("No default parameters found")
     if "connectivity" in params:
-        params = params["connectivity"]
+        params = NEURAL_parameters.group_settings(params, "connectivity")
+    check_connectivity_windows(feat_name, params, Fs)
 
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
 

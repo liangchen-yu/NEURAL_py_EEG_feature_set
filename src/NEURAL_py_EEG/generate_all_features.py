@@ -88,7 +88,7 @@ def check_epoch_settings(L_window, overlap, Fs):
                          % (L_window, samples, Fs))
 
 
-def epoch_count(N, Fs, L_window, overlap=50, window_type="rect"):
+def epoch_count(N, Fs, L_window, overlap=50, window_type="rect", hop_rule="reference"):
     """
     Number of complete epochs in N samples: (N - L_epoch) // L_hop + 1, or 0
     if N < L_epoch, with the epoch length L_epoch and hop L_hop of
@@ -101,28 +101,31 @@ def epoch_count(N, Fs, L_window, overlap=50, window_type="rect"):
     :param Fs: sampling frequency (Hz)
     :param L_window: epoch length (seconds)
     :param overlap: overlap (percent)
-    :param window_type: window type (sets the hop; overlap_epochs' default 'rect')
+    :param window_type: window type (overlap_epochs' default 'rect'; with the
+        original hop rule it changes the hop)
+    :param hop_rule: params['HOP_RULE']: 'reference' (default; the hop of
+        neural_eeg_features 0.6.1) or 'original' (utils.gen_epoch_window)
     :return: number of epochs
     """
     check_epoch_settings(L_window, overlap, Fs)
     N, Fs, L_window, overlap = (NEURAL_parameters.plain_number(v) for v in (N, Fs, L_window, overlap))
-    L_hop, L_epoch, dum = utils.gen_epoch_window(overlap, L_window, window_type, Fs)
+    L_hop, L_epoch, dum = utils.gen_epoch_window(overlap, L_window, window_type, Fs, hop_rule=hop_rule)
     if N < L_epoch:
         return 0
     return int((N - L_epoch) // L_hop) + 1
 
 
-def shorter_than_one_epoch(N, Fs, L_window, overlap=50, window_type="rect"):
+def shorter_than_one_epoch(N, Fs, L_window, overlap=50, window_type="rect", hop_rule="reference"):
     """The ValueError for a recording of N samples shorter than one epoch."""
     N, Fs, L_window, overlap = (NEURAL_parameters.plain_number(v) for v in (N, Fs, L_window, overlap))
-    L_hop, L_epoch, dum = utils.gen_epoch_window(overlap, L_window, window_type, Fs)
+    L_hop, L_epoch, dum = utils.gen_epoch_window(overlap, L_window, window_type, Fs, hop_rule=hop_rule)
     return ValueError(
         "Recording is shorter than one analysis epoch: %d samples (%g s at %g Hz); "
         "an epoch is %d samples (EPOCH_LENGTH = %g s)" % (N, N / Fs, Fs, L_epoch, L_window)
     )
 
 
-def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect"):
+def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect", hop_rule="reference"):
     """
         ---------------------------------------------------------------------
         overlapping epochs in one matrix
@@ -138,17 +141,18 @@ def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect"):
     :param L_window:
     :param overlap:
     :param window_type:
+    :param hop_rule: as in epoch_count
     :return:
     """
 
     check_epoch_settings(L_window, overlap, Fs)
     L_hop, L_epoch, win_epoch = utils.gen_epoch_window(
-        overlap, L_window, window_type, Fs
+        overlap, L_window, window_type, Fs, hop_rule=hop_rule
     )
     N = len(x)
-    N_epochs = epoch_count(N, Fs, L_window, overlap, window_type)
+    N_epochs = epoch_count(N, Fs, L_window, overlap, window_type, hop_rule)
     if N_epochs < 1:
-        raise shorter_than_one_epoch(N, Fs, L_window, overlap, window_type)
+        raise shorter_than_one_epoch(N, Fs, L_window, overlap, window_type, hop_rule)
 
     nw = np.array(list(range(L_epoch)))
 
@@ -163,17 +167,29 @@ def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect"):
     return x_epochs
 
 
-def check_reeg_window_settings(params):
+def range_windows(params, Fs):
+    """(hop, length) in samples of rEEG's range windows (params['rEEG']), as
+    rEEG.gen_rEEG uses them."""
+    reeg = NEURAL_parameters.plain_settings(params["rEEG"])
+    return utils.gen_epoch_window(reeg["overlap"], reeg["L_window"], reeg["window_type"], Fs,
+                                  hop_rule=NEURAL_parameters.hop_rule(params), hop_of="range")[:2]
+
+
+def check_reeg_window_settings(params, Fs=None):
     """Raise ValueError naming the setting unless params['rEEG']['EPOCH_LENGTH']
     and ['EPOCH_OVERLAP'] are both None (rEEG on the ordinary epochs) or both
     usable numbers, and ['overlap'] (of the 2 s range windows) is usable, with
     the limits of neural_eeg_features 0.6.1 (config._window, for
     summary_seconds, summary_overlap_percent and overlap_percent): a finite
-    length above 0 s and an overlap from 0 to 99 %. reeg_windows calls it
-    before any window arithmetic, so only requests with an rEEG feature are
-    checked."""
+    length above 0 s and an overlap from 0 to 99 %. Given Fs, and unless the
+    hop rule is the original one, also that the range windows ('L_window')
+    span at least two samples (NEURAL_parameters.check_windows). reeg_windows
+    calls it before any window arithmetic, so only requests with an rEEG
+    feature are checked."""
     reeg = params["rEEG"]
     NEURAL_parameters.check_window_overlap(reeg["overlap"], "params['rEEG']['overlap']")
+    if Fs is not None:
+        NEURAL_parameters.check_windows(NEURAL_parameters.group_settings(params, "rEEG"), "rEEG", Fs)
     length, overlap = reeg["EPOCH_LENGTH"], reeg["EPOCH_OVERLAP"]
     if length is None and overlap is None:
         return
@@ -211,13 +227,13 @@ def reeg_windows(N, Fs, params):
     generate_all_features calls first): 8182 samples at 63.93 Hz give the
     one window (0, 8128) here, and reeg_length_error rejects them.
     """
-    check_reeg_window_settings(params)
+    check_reeg_window_settings(params, Fs)
     N, Fs = NEURAL_parameters.plain_number(N), NEURAL_parameters.plain_number(Fs)
     reeg = NEURAL_parameters.plain_settings(params["rEEG"])
     length, overlap = reeg["EPOCH_LENGTH"], reeg["EPOCH_OVERLAP"]
     if length is None:
         return None  # both are None
-    range_hop, range_size, dum = utils.gen_epoch_window(reeg["overlap"], reeg["L_window"], reeg["window_type"], Fs)
+    range_hop, range_size = range_windows(params, Fs)
     size = (int(np.floor(Fs * length)) - range_size) // range_hop + 1
     if size < 1:
         raise ValueError("params['rEEG']['EPOCH_LENGTH'] (%g s) is shorter than one range window (%g s)"
@@ -251,7 +267,7 @@ def reeg_length_error(N, Fs, params):
         needed = int(Fs * reeg["EPOCH_LENGTH"])
         what = "rEEG window"
     else:
-        needed = utils.gen_epoch_window(reeg["overlap"], reeg["L_window"], reeg["window_type"], Fs)[1]
+        needed = range_windows(params, Fs)[1]
         what = "rEEG range window"
     if N >= needed and windows:
         return None
@@ -276,8 +292,9 @@ def reeg_window_rows(windows, N, Fs, params):
     params = NEURAL_parameters.plain_settings(params)
     N, Fs = NEURAL_parameters.plain_number(N), NEURAL_parameters.plain_number(Fs)
     windows = [tuple(NEURAL_parameters.plain_number(v) for v in window) for window in windows]
-    L_hop = utils.gen_epoch_window(params["EPOCH_OVERLAP"], params["EPOCH_LENGTH"], "rect", Fs)[0]
-    n_rows = epoch_count(N, Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"])
+    rule = NEURAL_parameters.hop_rule(params)
+    L_hop = utils.gen_epoch_window(params["EPOCH_OVERLAP"], params["EPOCH_LENGTH"], "rect", Fs, hop_rule=rule)[0]
+    n_rows = epoch_count(N, Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"], hop_rule=rule)
     rows = [min(start // L_hop, n_rows - 1) for start, stop in windows]
     # the rows never decrease, so windows sharing a row are neighbours
     shared = list(dict.fromkeys(b for a, b in zip(rows, rows[1:]) if a == b))
@@ -319,12 +336,18 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          settings (params['spectral'], params['amplitude'],
                          params['rEEG'], params['FD'], params['connectivity']).
                          The epoch settings are params['EPOCH_LENGTH'],
-                         ['EPOCH_OVERLAP'] and ['EPOCH_IGNORE_PRC_NANS'];
-                         unusable lengths and overlaps of the ordinary epochs
+                         ['EPOCH_OVERLAP'] and ['EPOCH_IGNORE_PRC_NANS'].
+                         params['HOP_RULE'] sets how the hop of every kind of window is
+                         computed: 'reference' (default, as neural_eeg_features 0.6.1)
+                         or 'original' (as the original NEURAL; utils.gen_epoch_window);
+                         each group that computes windows gets it with its settings
+                         (NEURAL_parameters.group_settings). Unusable lengths and overlaps of the ordinary epochs
                          (check_epoch_settings, for every request) and of rEEG's
                          windows (check_reeg_window_settings, when an rEEG
                          feature is requested) raise ValueError naming the setting;
-                         so does a spectral FFT length shorter than the windows
+                         so do, with the reference hop rule, unusable spectral and
+                         connectivity windows (NEURAL_parameters.check_windows), and a
+                         spectral FFT length shorter than the windows
                          (spectral_features.check_fft_length, when a spectral feature
                          that uses them is requested: with the defaults, at sampling
                          rates of 1024.25 Hz or more; None or a longer n_fft works).
@@ -446,9 +469,16 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     # The rows are the ordinary epochs, whatever is requested (the helpers
     # below check the same; here it comes before rEEG's windows).
     check_epoch_settings(params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"], Fs)
+    hop_rule = NEURAL_parameters.hop_rule(params)
     for feat_name in feat_set:
-        if feat_name.split("_")[0] == "spectral":
+        feat_group = feat_name.split("_")[0]
+        if feat_group == "spectral":
+            spectral_features.check_spectral_windows(
+                feat_name, NEURAL_parameters.group_settings(params, "spectral"), Fs)
             spectral_features.check_fft_length(feat_name, params["spectral"], Fs)
+        elif feat_group == "connectivity":
+            connectivity_features.check_connectivity_windows(
+                feat_name, NEURAL_parameters.group_settings(params, "connectivity"), Fs)
 
     # The rEEG features need one of rEEG's own windows (as neural_eeg_features
     # 0.6.1, which checks this first: at least 128 s with the defaults), and
@@ -457,7 +487,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     # work on shorter recordings.
     reeg_requested = any(f.split("_")[0] == "rEEG" for f in feat_set)
     if reeg_requested:
-        check_reeg_window_settings(params)
+        check_reeg_window_settings(params, Fs)
     # The settings are checked (the messages show them as given): from here on,
     # every number is a Python int or float.
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
@@ -466,9 +496,10 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
         if error is not None:
             raise error
     if any(f.split("_")[0] in EPOCH_GROUPS for f in feat_set) and epoch_count(
-        len(eeg_data), Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"]
+        len(eeg_data), Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"], hop_rule=hop_rule
     ) < 1:
-        raise shorter_than_one_epoch(len(eeg_data), Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"])
+        raise shorter_than_one_epoch(len(eeg_data), Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"],
+                                     hop_rule=hop_rule)
     # rEEG's own windows and the rows they go in (None: rEEG on the ordinary epochs)
     reeg_own_windows = reeg_windows(len(eeg_data), Fs, params) if reeg_requested else None
     if reeg_own_windows is not None:
@@ -523,6 +554,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                         Fs,
                         params["EPOCH_LENGTH"],
                         params["EPOCH_OVERLAP"],
+                        hop_rule=hop_rule,
                     )
                 N_epochs = len(x_epochs)
 
@@ -544,7 +576,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                         # (spectral_power, for one, changes the dictionary it is
                         # given), as before, when each made its own with
                         # NEURAL_parameters().
-                        group_params = copy.deepcopy(params[feat_group])
+                        group_params = NEURAL_parameters.group_settings(params, feat_group)
                         if feat_group == "spectral":
                             tmp = spectral_features.main_spectral(
                                 x_epochs[e], Fs, feat_set[n], group_params
@@ -599,6 +631,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                     Fs,
                     params["EPOCH_LENGTH"],
                     params["EPOCH_OVERLAP"],
+                    hop_rule=hop_rule,
                 )
                 if c == 0:
                     dum_row, dumy = tmp.shape
@@ -616,7 +649,8 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                 L_nans = len(np.where(np.isnan(x_ep))[0])
                 if 100 * (L_nans / x_ep.size) < params["EPOCH_IGNORE_PRC_NANS"]:
                     tmp = connectivity_features.main_connectivity(
-                        x_ep, Fs, feat_set[n], ch_labels, copy.deepcopy(params["connectivity"])
+                        x_ep, Fs, feat_set[n], ch_labels,
+                        NEURAL_parameters.group_settings(params, "connectivity")
                     )
                     feats_epochs[e, :] = tmp
             # Median over all epochs
@@ -767,7 +801,8 @@ def get_max_num_epochs(params, N, Fs):
     samples is odd: the two counts could then differ and
     generate_all_features failed.)
     """
-    return epoch_count(N, Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"])
+    return epoch_count(N, Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"],
+                       hop_rule=NEURAL_parameters.hop_rule(params))
 
 
 def add_feat_data_to_array(all_data, new_data, feat_pd_names, feat_name, params):

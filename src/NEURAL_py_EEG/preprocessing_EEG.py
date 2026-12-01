@@ -69,8 +69,8 @@ def load_edf_EEG_file(file_name, channels_to_look=None):
 # Unused copy of generate_all_features.overlap_epochs: nothing in the package
 # calls it. It keeps the old rule, ceil((N - (L_epoch - L_hop)) / L_hop)
 # epochs with a NaN-padded final epoch, whereas generate_all_features now uses
-# complete epochs only (neural_eeg_features 0.6.1). Left unchanged: the tests
-# fingerprint its output (tests/data/reference_input_types.json).
+# complete epochs only (neural_eeg_features 0.6.1), and the original hop. Left
+# unchanged: the tests fingerprint its output (tests/data/reference_input_types.json).
 def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect"):
     """
         ---------------------------------------------------------------------
@@ -86,7 +86,7 @@ def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect"):
     """
 
     L_hop, L_epoch, win_epoch = utils.gen_epoch_window(
-        overlap, L_window, window_type, Fs
+        overlap, L_window, window_type, Fs, hop_rule="original"
     )
     N = len(x)
     N_epochs = int(np.ceil((N - (L_epoch - L_hop)) / L_hop))

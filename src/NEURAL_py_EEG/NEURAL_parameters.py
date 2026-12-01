@@ -2,6 +2,8 @@
 # Date started: 17/02/2020
 # Last updated: <17/02/2020 12:42:22 (BrianM)>
 
+import copy
+
 import numpy as np
 
 # Feature names removed to match neural_eeg_features 0.6.1 (see
@@ -87,7 +89,8 @@ def check_parameters(params):
     the name of a window type, or an overlap of 150 %) are checked, if at all,
     by the functions that use them (the ordinary epochs and rEEG's windows:
     generate_all_features.check_epoch_settings and check_reeg_window_settings;
-    the spectral FFT length: spectral_features.check_fft_length).
+    the spectral and connectivity windows: check_windows; the spectral FFT
+    length: spectral_features.check_fft_length; the hop rule: check_hop_rule).
 
     generate_all_features calls this on the params it is given, so a mistyped
     or missing setting is reported before any feature is computed instead of
@@ -124,12 +127,45 @@ def plain_settings(settings):
     return settings if all(plain[key] is settings[key] for key in settings) else plain
 
 
+# How the hop between windows (or epochs) is computed, params['HOP_RULE']: as
+# neural_eeg_features 0.6.1 or as the original NEURAL (utils.hop_length, and the
+# number of windows in the analytic coherence threshold,
+# connectivity_features.connectivity_coh).
+HOP_RULES = ('reference', 'original')
+
+
+def check_hop_rule(rule):
+    """Raise ValueError naming params['HOP_RULE'] unless rule is in HOP_RULES."""
+    if not isinstance(rule, str) or rule not in HOP_RULES:
+        raise ValueError("params['HOP_RULE'] must be 'reference' or 'original'; got %r" % (rule,))
+
+
+def hop_rule(settings):
+    """The hop rule in settings: all the settings, or those of one group as
+    group_settings gives them. 'reference' if there is none, e.g. in a group's
+    dictionary passed directly to its feature function."""
+    rule = settings.get('HOP_RULE', 'reference')
+    check_hop_rule(rule)
+    return rule
+
+
+def group_settings(params, group):
+    """A copy of the settings of one group, params[group], for its feature
+    function (main_spectral, main_connectivity, main_rEEG, ...). The functions
+    see only their group, so the groups that compute windows get params'
+    'HOP_RULE' too."""
+    settings = copy.deepcopy(params[group])
+    if group in ('spectral', 'connectivity', 'rEEG') and 'HOP_RULE' in params:
+        settings['HOP_RULE'] = params['HOP_RULE']
+    return settings
+
+
 # The accepted range of a window length and of an overlap: those of
 # neural_eeg_features 0.6.1 (config._window, which every one of its windows is
 # checked with: _number(seconds, "window_seconds", 0), a finite number above 0,
 # and _number(overlap, "overlap_percent", 0, 99, closed=True), from 0 to 99).
 # Used by generate_all_features.check_epoch_settings and
-# check_reeg_window_settings, and by rEEG.main_rEEG.
+# check_reeg_window_settings, by rEEG.main_rEEG, and by check_windows.
 def check_window_length(value, name):
     """Raise ValueError naming the setting unless value is a finite number of
     seconds above 0. NaN fails the comparison."""
@@ -142,6 +178,24 @@ def check_window_overlap(value, name):
     99 (percent). NaN fails the comparison."""
     if _kind(value) != "a number" or not 0 <= plain_number(value) <= 99:
         raise ValueError("%s must be from 0 to 99 percent; got %r" % (name, value))
+
+
+def check_windows(settings, group, Fs):
+    """Raise ValueError naming the setting unless the windows of a group
+    (settings: params[group], with 'L_window' and 'overlap') are usable with
+    the reference package's hop formulas, with its limits: a finite length
+    above 0 s of at least two samples (extraction._validate_recording_settings)
+    and an overlap from 0 to 99 %. With the original hop rule nothing is
+    checked here, as before."""
+    if hop_rule(settings) == 'original':
+        return
+    name = "params['%s']" % group
+    check_window_length(settings['L_window'], name + "['L_window']")
+    check_window_overlap(settings['overlap'], name + "['overlap']")
+    samples = plain_number(settings['L_window']) * plain_number(Fs)
+    if samples < 2:
+        raise ValueError("%s['L_window'] must span at least two samples; got %r, %g samples at %g Hz"
+                         % (name, settings['L_window'], samples, Fs))
 
 
 def _setting_name(keys):
@@ -416,6 +470,13 @@ def NEURAL_parameters():
     # with 50 % overlap. Accepted values: generate_all_features.check_epoch_settings.
     params['EPOCH_LENGTH'] = 16  # seconds
     params['EPOCH_OVERLAP'] = 75  # percent
+
+    # How the hop (in samples) is computed from the length and overlap of every kind of window:
+    # the ordinary epochs, the spectral and connectivity windows and rEEG's range windows.
+    # 'reference': as neural_eeg_features 0.6.1; 'original': as the original NEURAL. They differ
+    # for some lengths and overlaps (utils.hop_length). Also the number of windows in the analytic
+    # coherence threshold: the actual number, or the original's nominal one.
+    params['HOP_RULE'] = 'reference'
 
     params['EPOCH_IGNORE_PRC_NANS'] = 50  # if epoch has â‰¥ EPOCH_IGNORE_PRC_NANS (percent) then ignore
 
