@@ -72,6 +72,21 @@ def run_preprocessing(tmp_path_factory):
     return run
 
 
+def feature_filter_summary(terminalreporter):
+    """tests/test_feature_filter.py: the largest fraction of the tolerance used
+    per feature against the reference package's recorded values (and by the
+    filtered samples, 'bandpass'), so that a drift shows before it fails."""
+    import sys
+
+    module = sys.modules.get("test_feature_filter")
+    used = getattr(module, "TOLERANCE_USED", None)
+    if not used:
+        return
+    terminalreporter.section("Feature filter: largest fraction of the tolerance used, against the reference package")
+    for feature in sorted(used):
+        terminalreporter.write_line(f"{feature:<22} {used[feature]:.2e}")
+
+
 def pytest_report_header(config):
     import NEURAL_py_EEG
 
@@ -81,6 +96,7 @@ def pytest_report_header(config):
 
 
 def pytest_terminal_summary(terminalreporter):
+    feature_filter_summary(terminalreporter)
     results = neural_outputs.RESULTS
     if not results:
         return

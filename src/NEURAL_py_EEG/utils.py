@@ -2,6 +2,7 @@
 # Date started: 30/01/2020
 # Last updated: <25/07/2022 16:40:13 (BrianM)>
 
+import functools
 import math
 import numpy as np
 from scipy import signal
@@ -671,6 +672,115 @@ def filter_butterworth_withnans(
             y[inans] = np.nan
 
     return y, inans
+
+
+# ---------------------------------------------------------------------------
+# The feature filter of neural_eeg_features 0.6.1 (params['FILTER_RULE'] =
+# 'reference'): its _numeric._bandpass_sos and bandpass, lines 124-138. It has
+# no setting for the order or the taper.
+# ---------------------------------------------------------------------------
+BANDPASS_ORDER = 21  # design order of the Butterworth band-pass (21 second-order sections)
+BANDPASS_TAPER_ALPHA = 0.05  # Tukey taper over the whole recording: 2.5 % at each end
+
+
+@functools.lru_cache(maxsize=128)
+def _bandpass_sos(rate, low, high):
+    return signal.butter(BANDPASS_ORDER, (low, high), btype="bandpass", fs=rate, output="sos")
+
+
+def bandpass_sos(Fs, low, high):
+    """The second-order sections of the reference package's band-pass filter
+    for [low, high] Hz at Fs Hz: signal.butter(21, (low, high),
+    btype='bandpass', fs=Fs, output='sos'). The design is cached per (Fs,
+    low, high), as plain Python numbers; each call returns a new copy."""
+    return _bandpass_sos(*(float(plain_number(v)) for v in (Fs, low, high))).copy()
+
+
+def bandpass_pad_length(Fs, low, high):
+    """The number of samples that signal.sosfiltfilt pads at each end with
+    the design of bandpass_sos (its default padlen: 3 * (2 * sections + 1),
+    less the sections without a zero coefficient): a signal must be longer
+    (129 samples for the 21 sections of every band). As SciPy computes it,
+    from the design."""
+    sos = bandpass_sos(Fs, low, high)
+    taps = 2 * len(sos) + 1 - min(int((sos[:, 2] == 0).sum()), int((sos[:, 5] == 0).sum()))
+    return 3 * taps
+
+
+def bandpass_recording(x, Fs, low, high):
+    """The reference package's feature filter (neural_eeg_features 0.6.1,
+    _numeric.bandpass): x, the whole recording of one channel, with NaN set to
+    0, tapered by a Tukey window (alpha 0.05) over its whole length and
+    filtered forwards and backwards (signal.sosfiltfilt, default padding) by
+    bandpass_sos; NaN restored where they were. All NaN gives all NaN. Works
+    on a float copy: x is not changed. A gap is a step to 0 in the filter's
+    input, so samples near it change too; and the taper scales the first and
+    last 2.5 % of the recording. check_bandpass gives the limits."""
+    x = np.array(x, dtype=float)
+    missing = np.isnan(x)
+    if missing.all():
+        return np.full_like(x, np.nan)
+
+    y = np.where(missing, 0, x) * signal.windows.tukey(len(x), alpha=BANDPASS_TAPER_ALPHA)
+    y = signal.sosfiltfilt(bandpass_sos(Fs, low, high), y)
+    y[missing] = np.nan
+    return y
+
+
+def filter_bands(freq_bands):
+    """(low, high) in Hz of each band that a feature filters, as plain Python
+    numbers: each row of freq_bands; a flat list [low, high] (or longer: its
+    first two values) is one band; [] none (no filter)."""
+    bands = np.array(freq_bands)
+    if bands.size == 0:
+        return []
+    if bands.ndim == 1:
+        return [(plain_number(bands[0]), plain_number(bands[1]))]
+    return [(plain_number(band[0]), plain_number(band[1])) for band in bands]
+
+
+def check_bandpass(bands, Fs, n_samples, name):
+    """Raise ValueError naming the band unless each (low, high) of bands can
+    be filtered by bandpass_recording in a recording of n_samples samples:
+    finite edges, the upper above the lower and below the Nyquist frequency
+    (spectral_features.check_band), the lower above 0 Hz (as
+    neural_eeg_features 0.6.1's config.Band), and more samples than
+    bandpass_pad_length. name names the setting, e.g. "amplitude
+    freq_bands"."""
+    from NEURAL_py_EEG import spectral_features  # it imports this module
+
+    for n, (low, high) in enumerate(bands):
+        band = "%s[%d]" % (name, n)
+        spectral_features.check_band(low, high, Fs, band)
+        if not low > 0:
+            raise ValueError("%s [%g, %g] Hz: the lower edge must be above 0 Hz for the band-pass filter "
+                             "(params['FILTER_RULE'] = 'reference')" % (band, low, high))
+        pad = bandpass_pad_length(Fs, low, high)
+        if not n_samples > pad:
+            raise ValueError("%s [%g, %g] Hz: the band-pass filter needs more than %d samples "
+                             "(params['FILTER_RULE'] = 'reference'); the recording has %d"
+                             % (band, low, high, pad, n_samples))
+
+
+def check_finite_samples(x, channel):
+    """Raise ValueError naming the channel if x has +inf or -inf: the band-pass
+    filter would spread it over the whole channel. As neural_eeg_features
+    0.6.1, which rejects infinity in every input; NaN marks missing samples."""
+    if np.isinf(np.asarray(x, dtype=float)).any():
+        channel = str(channel) if isinstance(channel, str) else channel  # e.g. numpy's str_
+        raise ValueError("Channel %r: infinity is not a valid EEG sample; use NaN for missing values "
+                         "(the band-pass filter of params['FILTER_RULE'] = 'reference')" % (channel,))
+
+
+def bandpass_bands(x, Fs, bands, name, channel):
+    """x filtered by bandpass_recording in each (low, high) of bands, as the
+    whole recording of one channel: a list, in band order. For the feature
+    functions called directly with params['FILTER_RULE'] = 'reference' and no
+    filtered samples. First the bands are checked (check_bandpass), then the
+    samples (check_finite_samples), before anything is filtered."""
+    check_bandpass(bands, Fs, len(x), name)
+    check_finite_samples(x, channel)
+    return [bandpass_recording(x, Fs, low, high) for low, high in bands]
 
 
 def replace_start_ends_NaNs_with_zeros(x):

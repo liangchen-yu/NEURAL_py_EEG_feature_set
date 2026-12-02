@@ -77,10 +77,10 @@ def amplitude_kurtosis(data):
     return float(stats.kurtosis(values, fisher=False, bias=False))
 
 
-def main_amplitude(x, Fs, feat_name, params=None):
+def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
     """Return an amplitude feature for each configured frequency band.
 
-    Syntax: band_features = main_amplitude(x, Fs, feat_name, params)
+    Syntax: band_features = main_amplitude(x, Fs, feat_name, params, filtered)
 
     Inputs:
         x          - epoch of EEG data (1-D array of N samples)
@@ -90,15 +90,25 @@ def main_amplitude(x, Fs, feat_name, params=None):
                      (NEURAL_parameters.py). 'amplitude_total_power' and
                      'amplitude_SD' were removed (ValueError)
         params     - amplitude settings (dictionary); None or empty uses the
-                     NEURAL defaults. Reads 'freq_bands' and
+                     NEURAL defaults (NEURAL_parameters.group_settings). Reads
+                     'freq_bands', 'FILTER_RULE' (NEURAL_parameters.filter_rule;
+                     none: 'original') and, with the original rule,
                      'FILTER_REPLACE_ARTEFACTS'
+        filtered   - with params['FILTER_RULE'] = 'reference' only: the band
+                     filtered samples of this epoch, one array per band of
+                     'freq_bands' (in its order), cut from the filtered whole
+                     recording (generate_all_features does this). None: x is
+                     taken for the whole recording and filtered here
+                     (utils.bandpass_bands). Ignored with the original rule.
 
     Outputs:
         band_features  - feature value for each frequency band
                          (one unfiltered value if 'freq_bands' is empty)
 
     Note: NaN samples are removed after band filtering (if any), before the
-    feature is calculated.
+    feature is calculated. The filter: 'reference', that of
+    neural_eeg_features 0.6.1 (utils.bandpass_recording); 'original', each
+    epoch on its own (utils.filter_butterworth_withnans, order 5).
 
     Example:
         from NEURAL_py_EEG import utils
@@ -115,18 +125,32 @@ def main_amplitude(x, Fs, feat_name, params=None):
     if params is None:
         params = NEURAL_parameters.NEURAL_parameters()
         if "amplitude" in params:
-            params = params["amplitude"]
+            params = NEURAL_parameters.group_settings(params, "amplitude")
         else:
             raise ValueError("No default parameters found")
     elif len(params) == 0:
         params = NEURAL_parameters.NEURAL_parameters()
         if "amplitude" in params:
-            params = params["amplitude"]
+            params = NEURAL_parameters.group_settings(params, "amplitude")
         else:
             raise ValueError("No default parameters found")
 
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
     frequency_bands = params["freq_bands"]
+
+    if NEURAL_parameters.filter_rule(params) == "reference" and utils.filter_bands(frequency_bands):
+        bands = utils.filter_bands(frequency_bands)
+        if filtered is None:
+            filtered = utils.bandpass_bands(x, Fs, bands, "amplitude freq_bands", "x")
+        band_features = np.empty(len(bands))
+        for band_index in range(len(bands)):
+            band_samples = np.array(filtered[band_index], dtype=float)
+            try:
+                band_samples = np.delete(band_samples, np.where(np.isnan(band_samples))[0])
+                band_features[band_index] = eval(feat_name)(band_samples)
+            except:
+                raise ValueError("Feature function not found: %s" % feat_name)
+        return band_features
 
     band_count = len(frequency_bands)
     if band_count == 0:

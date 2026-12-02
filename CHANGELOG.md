@@ -375,6 +375,32 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     and 4.1 times for 60 min (4.4 and 3.8 before this change, in the same runs).
   - New: `tests/test_connectivity_windows.py`. Details in
     `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 11.
+- **The reference package's feature filter, selectable** (4b; no output changes: the default
+  stays the original filter until the next change).
+  - New `params['FILTER_RULE']`: `'original'` (default) or `'reference'`; anything else raises
+    `ValueError`. It applies to the amplitude, FD and rEEG features and `connectivity_corr`
+    (`NEURAL_parameters.FILTER_GROUPS`, which `group_settings` gives it); a group's dictionary
+    without it means `'original'`. A complete `params` dictionary now needs the key.
+  - `'reference'`: the filter of neural_eeg_features 0.6.1 (`utils.bandpass_recording`, its
+    `_numeric.bandpass`): each channel's whole recording, NaN set to 0, a Tukey taper (alpha
+    0.05), an order-21 Butterworth band-pass in second-order sections forwards and backwards, NaN
+    restored. `generate_all_features` filters each channel and band once per call
+    (`RecordingFilters`) and cuts the epochs and rEEG windows from the result with the same code
+    as the raw ones; which epochs are used is still decided on the raw samples.
+    `FILTER_REPLACE_ARTEFACTS` has no effect. Before anything is computed: each band of these
+    features needs a lower edge above 0 Hz and an upper one below the Nyquist frequency, the
+    recording more than 129 samples (the filter's padding), and every channel finite samples;
+    otherwise `ValueError` names the band or the channel.
+  - `main_amplitude`, `main_fd`, `main_rEEG` and `main_connectivity` take the filtered samples of
+    an epoch (`filtered`); called directly without them, they (and `connectivity_corr`) filter the
+    given array as the whole recording, after the same checks, with the same messages. Without settings, `main_amplitude` and `main_fd` now use `group_settings`, as the
+    others, so an edited `NEURAL_parameters()` reaches them with its filter rule.
+  - With `'reference'` passed, the 11 features agree with the reference package: on the fixture
+    inputs, the 79 comparisons that need only this filter pass, and one more by coincidence; on
+    recorded values at 63.93, 127.99 and 100 Hz (`tests/feature_filter_reference_0.6.1.json`,
+    made by `tests/make_feature_filter_reference.py`), with the reference's design and filtered
+    samples, which CI checks on every platform.
+  - New: `tests/test_feature_filter.py`.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

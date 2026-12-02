@@ -167,6 +167,50 @@ def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect", hop_rule="re
     return x_epochs
 
 
+def reeg_window_samples(x, windows):
+    """The samples of x (one channel) in each of rEEG's own windows
+    (reeg_windows: (first sample, last sample + 1)), as float arrays. x[...]
+    picks the samples as pandas < 3 did (utils.index_like_pandas2), as in
+    overlap_epochs."""
+    # Preserve pandas < 3 position/label indexing, as overlap_epochs.
+    x = utils.index_like_pandas2(x)
+    return [np.asarray(x[np.arange(start, stop)], dtype=float) for start, stop in windows]
+
+
+def feature_filter_bands(params, feat_name):
+    """The (low, high) bands that feature feat_name band-pass filters
+    (utils.filter_bands of its group's 'freq_bands'): the amplitude, FD and
+    rEEG features and connectivity_corr; [] for the others, which do not
+    filter, and for an empty 'freq_bands' (no filter)."""
+    group = feat_name.split("_")[0]
+    if group in ("amplitude", "FD", "rEEG") or feat_name == "connectivity_corr":
+        return utils.filter_bands(params[group]["freq_bands"])
+    return []
+
+
+class RecordingFilters:
+    """The band filtered channels of one generate_all_features call with
+    params['FILTER_RULE'] = 'reference', as neural_eeg_features 0.6.1
+    (extraction._RecordingFilters): each (channel, band) is filtered once, on
+    first use, over the whole recording as given to generate_all_features
+    (after empty channels are dropped), in row order
+    (utils.bandpass_recording), and kept for every feature of the call. get
+    returns it as a Series with the channel's row index, so that the epochs
+    are cut from it by the same code as from the raw channel."""
+
+    def __init__(self, eeg_data, Fs):
+        self.eeg_data, self.Fs, self.cache = eeg_data, Fs, {}
+
+    def get(self, label, band):
+        low, high = band
+        key = (label, low, high)
+        if key not in self.cache:
+            column = self.eeg_data[label]
+            self.cache[key] = pd.Series(utils.bandpass_recording(column.to_numpy(dtype=float), self.Fs, low, high),
+                                        index=column.index)
+        return self.cache[key]
+
+
 def range_windows(params, Fs):
     """(hop, length) in samples of rEEG's range windows (params['rEEG']), as
     rEEG.gen_rEEG uses them."""
@@ -341,7 +385,24 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          computed: 'reference' (default, as neural_eeg_features 0.6.1)
                          or 'original' (as the original NEURAL; utils.gen_epoch_window);
                          each group that computes windows gets it with its settings
-                         (NEURAL_parameters.group_settings). Unusable lengths and overlaps of the ordinary epochs
+                         (NEURAL_parameters.group_settings).
+                         params['FILTER_RULE'] sets the band-pass filter of the
+                         amplitude, FD and rEEG features and connectivity_corr:
+                         'original' (default for now: each epoch, or rEEG window,
+                         filtered on its own, as the original NEURAL) or 'reference'
+                         (as neural_eeg_features 0.6.1: each channel's whole recording,
+                         as given here after empty channels are dropped, filtered once
+                         per band and call (RecordingFilters, utils.bandpass_recording),
+                         the epochs then cut from it by the same code as the raw
+                         epochs; FILTER_REPLACE_ARTEFACTS has no effect). With
+                         'reference', for the features that filter and before any
+                         is computed: each band must have a lower edge above 0 Hz and
+                         an upper one below the Nyquist frequency, the recording more
+                         samples than the filter pads (129), and no channel an
+                         infinite sample (utils.check_bandpass and
+                         check_finite_samples; ValueError naming the band or channel).
+                         The epochs used (EPOCH_IGNORE_PRC_NANS) are decided on the
+                         raw samples, as before. Unusable lengths and overlaps of the ordinary epochs
                          (check_epoch_settings, for every request) and of rEEG's
                          windows (check_reeg_window_settings, when an rEEG
                          feature is requested) raise ValueError naming the setting;
@@ -472,6 +533,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     # below check the same; here it comes before rEEG's windows).
     check_epoch_settings(params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"], Fs)
     hop_rule = NEURAL_parameters.hop_rule(params)
+    filter_rule = NEURAL_parameters.filter_rule(params)
     for feat_name in feat_set:
         feat_group = feat_name.split("_")[0]
         if feat_group == "spectral":
@@ -503,6 +565,20 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     ) < 1:
         raise shorter_than_one_epoch(len(eeg_data), Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"],
                                      hop_rule=hop_rule)
+    # The reference filter (whole recordings, filtered once per channel and
+    # band, shared by the features of this call): its bands, the length it
+    # needs and finite samples are checked before anything is computed.
+    filters = None
+    if filter_rule == "reference":
+        filtering = [f for f in dict.fromkeys(feat_set) if feature_filter_bands(params, f)]
+        for feat_name in filtering:
+            group = feat_name.split("_")[0]
+            utils.check_bandpass(feature_filter_bands(params, feat_name), Fs, len(eeg_data),
+                                 "params[%r]['freq_bands']" % group)
+        if filtering:
+            for label in ch_labels:
+                utils.check_finite_samples(eeg_data[label], label)
+            filters = RecordingFilters(eeg_data, Fs)
     # rEEG's own windows and the rows they go in (None: rEEG on the ordinary epochs)
     reeg_own_windows = reeg_windows(len(eeg_data), Fs, params) if reeg_requested else None
     if reeg_own_windows is not None:
@@ -544,13 +620,17 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
             # rEEG on its own windows (reeg_windows): one value per window, in
             # the row of the ordinary epoch with the same start (reeg_window_rows)
             own_windows = feat_group == "rEEG" and reeg_own_windows is not None
+            # The reference filter: the bands of this feature ([] if it does not
+            # filter, or with the original filter rule, which filters each epoch
+            # in its feature function)
+            bands = feature_filter_bands(params, feat_set[n]) if filters is not None else []
 
             for c in range(N_channels):
                 if own_windows:
-                    # Preserve pandas < 3 position/label indexing, as overlap_epochs.
-                    x = utils.index_like_pandas2(eeg_data[ch_labels[c]])
-                    x_epochs = [np.asarray(x[np.arange(start, stop)], dtype=float)
-                                for start, stop in reeg_own_windows]
+                    x_epochs = reeg_window_samples(eeg_data[ch_labels[c]], reeg_own_windows)
+                    # each band's filtered whole recording, cut by the same code
+                    filtered_epochs = [reeg_window_samples(filters.get(ch_labels[c], band), reeg_own_windows)
+                                       for band in bands]
                 else:
                     x_epochs = overlap_epochs(
                         eeg_data[ch_labels[c]],
@@ -559,6 +639,9 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                         params["EPOCH_OVERLAP"],
                         hop_rule=hop_rule,
                     )
+                    filtered_epochs = [overlap_epochs(filters.get(ch_labels[c], band), Fs, params["EPOCH_LENGTH"],
+                                                      params["EPOCH_OVERLAP"], hop_rule=hop_rule)
+                                       for band in bands]
                 N_epochs = len(x_epochs)
 
                 if c == 0:
@@ -580,18 +663,20 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                         # given), as before, when each made its own with
                         # NEURAL_parameters().
                         group_params = NEURAL_parameters.group_settings(params, feat_group)
+                        # this epoch's filtered samples, one array per band
+                        extra = {"filtered": [band_epochs[e] for band_epochs in filtered_epochs]} if bands else {}
                         if feat_group == "spectral":
                             tmp = spectral_features.main_spectral(
                                 x_epochs[e], Fs, feat_set[n], group_params
                             )
                         elif feat_group == "FD":
-                            tmp = fd_features.main_fd(x_epochs[e], Fs, feat_set[n], group_params)
+                            tmp = fd_features.main_fd(x_epochs[e], Fs, feat_set[n], group_params, **extra)
                         elif feat_group == "amplitude":
                             tmp = amplitude_features.main_amplitude(
-                                x_epochs[e], Fs, feat_set[n], group_params
+                                x_epochs[e], Fs, feat_set[n], group_params, **extra
                             )
                         elif feat_group == "rEEG":
-                            tmp = rEEG.main_rEEG(x_epochs[e], Fs, feat_set[n], group_params)
+                            tmp = rEEG.main_rEEG(x_epochs[e], Fs, feat_set[n], group_params, **extra)
                         else:
                             raise ValueError(
                                 'Incorrect "feat_group" - should not have entered here'
@@ -643,6 +728,13 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                 x_epochs[c, :, :] = tmp
 
             N_epochs = dum_row
+            # The reference filter (connectivity_corr only): per band, the
+            # epochs of each channel's filtered whole recording, cut by the
+            # same code as the raw ones: [band][channel][epoch][sample]
+            bands = feature_filter_bands(params, feat_set[n]) if filters is not None else []
+            filtered_epochs = [np.array([overlap_epochs(filters.get(ch_labels[c], band), Fs, params["EPOCH_LENGTH"],
+                                                        params["EPOCH_OVERLAP"], hop_rule=hop_rule)
+                                         for c in range(N_channels)]) for band in bands]
 
             # B) iterate over epochs:
             feats_epochs = np.empty([N_epochs, L_feature])
@@ -651,9 +743,10 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                 x_ep = x_epochs[:, e, :]
                 L_nans = len(np.where(np.isnan(x_ep))[0])
                 if 100 * (L_nans / x_ep.size) < params["EPOCH_IGNORE_PRC_NANS"]:
+                    extra = {"filtered": [band_epochs[:, e, :] for band_epochs in filtered_epochs]} if bands else {}
                     tmp = connectivity_features.main_connectivity(
                         x_ep, Fs, feat_set[n], ch_labels,
-                        NEURAL_parameters.group_settings(params, "connectivity")
+                        NEURAL_parameters.group_settings(params, "connectivity"), **extra
                     )
                     feats_epochs[e, :] = tmp
             # Median over all epochs

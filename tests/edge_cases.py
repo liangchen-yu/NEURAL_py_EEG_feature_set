@@ -308,8 +308,9 @@ def export_results(folder):
 
 def group_settings(params, group):
     """A fresh copy of one group's settings: from params, or (params=None)
-    from NEURAL's own NEURAL_parameters(). With params' hop rule, if it has one
-    (this repository's NEURAL; the original has no such setting)."""
+    from NEURAL's own NEURAL_parameters(). With params' hop rule and, for the
+    groups that filter, its filter rule, if it has them (this repository's
+    NEURAL; the original has no such settings)."""
     from NEURAL_py_EEG import NEURAL_parameters
 
     if params is None:
@@ -317,6 +318,8 @@ def group_settings(params, group):
     settings = copy.deepcopy(params[group])
     if "HOP_RULE" in params:
         settings["HOP_RULE"] = params["HOP_RULE"]
+    if "FILTER_RULE" in params and group in neural_outputs.FILTER_GROUPS:
+        settings["FILTER_RULE"] = params["FILTER_RULE"]
     return settings
 
 

@@ -535,11 +535,23 @@ def connectivity_corr(
     N_freq_bands,
     freq_bands,
     feat_name,
+    filtered=None,
 ):
     """
     ---------------------------------------------------------------------
      cross-correlation (Pearson)
     ---------------------------------------------------------------------
+    Pearson correlation of the squared Hilbert envelopes of each pair, per
+    band, without the samples that are NaN in either channel; the median
+    over the pairs. The band filter: params_st['FILTER_RULE'] (none:
+    'original'). 'reference': that of neural_eeg_features 0.6.1
+    (utils.bandpass_recording): filtered, the band filtered samples of this
+    epoch, [band][channel] arrays cut from the filtered whole recordings
+    (generate_all_features gives them); None: each row of x is taken for the
+    whole recording of its channel and filtered here. 'original': each epoch
+    on its own (utils.filter_butterworth_withnans, order 5, with
+    'FILTER_REPLACE_ARTEFACTS'); filtered is ignored.
+
     :param x:
     :param Fs:
     :param params_st:
@@ -550,8 +562,50 @@ def connectivity_corr(
     :param N_freq_bands:
     :param freq_bands:
     :param feat_name:
+    :param filtered: see above
     :return:
     """
+    if NEURAL_parameters.filter_rule(params_st) == "reference":
+        if filtered is None:
+            # called directly: the checks of main_connectivity (channels named
+            # by their row, as there are no labels here), then the filter
+            bands = [(freq_bands[n][0], freq_bands[n][1]) for n in range(N_freq_bands)]
+            utils.check_bandpass(bands, Fs, x.shape[1], "connectivity freq_bands")
+            for p in range(N_channels):
+                utils.check_finite_samples(x[p, :], p)
+            filtered = [[utils.bandpass_recording(x[p, :], Fs, low, high) for p in range(N_channels)]
+                        for low, high in bands]
+        dum, N_pairs = ipairs.shape
+        featx = np.empty(N_freq_bands)
+        for n in range(N_freq_bands):
+            x_filt = np.array([np.asarray(filtered[n][p], dtype=float) for p in range(N_channels)])
+            inans = {p: np.flatnonzero(np.isnan(x_filt[p, :])) for p in range(N_channels)}
+
+            cc_pairs = np.empty(N_pairs)
+            cc_pairs.fill(np.nan)
+
+            for p in range(N_pairs):
+                all_inans = np.unique(
+                    np.hstack(
+                        [inans[ipairs[0, p].astype(int)], inans[ipairs[1, p].astype(int)]]
+                    )
+                )
+
+                x1 = x_filt[ipairs[0, p].astype(int), :]
+                x2 = x_filt[ipairs[1, p].astype(int), :]
+                if all_inans.size != 0:
+                    x1 = np.delete(x1, all_inans)
+                    x2 = np.delete(x2, all_inans)
+
+                env1 = np.abs(signal.hilbert(x1)) ** 2
+                env2 = np.abs(signal.hilbert(x2)) ** 2
+
+                cc_pairs[p] = stats.pearsonr(env1, env2)[0]
+
+            featx[n] = np.nanmedian(cc_pairs)
+
+        return featx
+
     x_orig = x.copy()
     dum, N_pairs = ipairs.shape
     featx = np.empty(N_freq_bands)
@@ -740,9 +794,9 @@ def channel_hemisphere_pairs(channel_labels):
     return ipairs.astype(int)
 
 
-def main_connectivity(x, Fs, feat_name, ch_labels, params=None):
+def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
     """
-    Syntax: featx = connectivity_features(x, Fs, feat_name, params)
+    Syntax: featx = connectivity_features(x, Fs, feat_name, params, filtered)
 
     Inputs:
         x          - epoch of EEG data (size 1 x N)
@@ -752,7 +806,18 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None):
                      'connectivity_coh_max' and 'connectivity_coh_freqmax' were
                      removed (ValueError)
         params  - parameters (as dictionary)
-                     see NEURAL_parameters() for examples
+                     see NEURAL_parameters() for examples. 'FILTER_RULE'
+                     (NEURAL_parameters.filter_rule; none: 'original') sets the
+                     band filter of 'connectivity_corr' (the other features
+                     do not filter)
+        filtered   - for 'connectivity_corr' with params['FILTER_RULE'] =
+                     'reference' only: the band filtered samples of this epoch,
+                     [band][channel] arrays cut from the filtered whole
+                     recordings (generate_all_features gives them). None: each
+                     row of x is taken for the whole recording of its channel
+                     and filtered here, after the checks of utils.check_bandpass
+                     and utils.check_finite_samples (channels named by
+                     ch_labels). Ignored otherwise.
 
     Outputs:
         featx  - feature at each frequency band
@@ -809,6 +874,15 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None):
     # not found".
     for n, band in enumerate(freq_bands):
         spectral_features.check_band(band[0], band[1], Fs, "connectivity freq_bands[%d]" % n)
+    # A direct call with the reference filter: x holds the whole recordings,
+    # filtered in connectivity_corr; its limits are checked here, outside the
+    # try below.
+    filtering = (feat_name == "connectivity_corr" and NEURAL_parameters.filter_rule(params) == "reference")
+    if filtering and filtered is None:
+        utils.check_bandpass(utils.filter_bands(freq_bands), Fs, x.shape[1], "connectivity freq_bands")
+        for c in range(x.shape[0]):
+            utils.check_finite_samples(x[c, :], ch_labels[c] if ch_labels is not None and c < len(ch_labels)
+                                       else c)
 
     N_channels, dum = x.shape
 
@@ -853,6 +927,20 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None):
                 N_freq_bands,
                 freq_bands,
                 feat_name,
+            )
+        elif filtering:
+            featx = connectivity_corr(
+                x,
+                Fs,
+                params,
+                N_channels,
+                ileft,
+                iright,
+                ipairs,
+                N_freq_bands,
+                freq_bands,
+                feat_name,
+                filtered,
             )
         else:
             featx = eval(feat_name)(

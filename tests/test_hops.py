@@ -521,16 +521,19 @@ def test_original_settings_select_the_original_rule():
 # ---------------------------------------------------------------------------
 def test_group_settings():
     """The groups that compute windows get the rule; a copy, the given one is
-    not changed. A group's own dictionary has none."""
+    not changed. A group's own dictionary has none. (The groups that filter
+    also get the filter rule, tests/test_feature_filter.py.)"""
     for rule in P.HOP_RULES:
         params = settings(HOP_RULE=rule)
         before = copy.deepcopy(params)
+        filter_rule = {"FILTER_RULE": params["FILTER_RULE"]}
         for group in ("spectral", "connectivity", "rEEG"):
             given = P.group_settings(params, group)
-            assert given == dict(params[group], HOP_RULE=rule) and given is not params[group]
+            expected = dict(params[group], HOP_RULE=rule, **(filter_rule if group in P.FILTER_GROUPS else {}))
+            assert given == expected and given is not params[group]
             given["freq_bands"].append("changed")
         for group in ("amplitude", "FD"):
-            assert P.group_settings(params, group) == params[group]
+            assert P.group_settings(params, group) == dict(params[group], **filter_rule)
         assert params == before and not any("HOP_RULE" in v for v in params.values() if isinstance(v, dict))
     assert P.hop_rule({}) == P.hop_rule(P.NEURAL_parameters()["spectral"]) == "reference"
 

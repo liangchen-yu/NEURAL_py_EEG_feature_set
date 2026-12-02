@@ -92,7 +92,7 @@ def check_parameters(params):
     the spectral and connectivity windows: check_windows; their FFT lengths:
     spectral_features.check_fft_length and
     connectivity_features.check_connectivity_fft_length; the hop rule:
-    check_hop_rule).
+    check_hop_rule; the filter rule: check_filter_rule).
 
     generate_all_features calls this on the params it is given, so a mistyped
     or missing setting is reported before any feature is computed instead of
@@ -151,14 +151,48 @@ def hop_rule(settings):
     return rule
 
 
+# Which band-pass filter the features that filter use, params['FILTER_RULE']
+# (amplitude, FD, connectivity_corr and rEEG):
+#   'reference': as neural_eeg_features 0.6.1 (its _numeric.bandpass): the whole
+#                recording of each channel, NaN set to 0 and restored after, a
+#                Tukey taper (alpha 0.05), a zero-phase Butterworth band-pass of
+#                design order 21 in second-order sections
+#                (utils.bandpass_recording); the epochs are cut from the result.
+#                FILTER_REPLACE_ARTEFACTS has no effect.
+#   'original':  as the original NEURAL: each epoch (or rEEG window) filtered on
+#                its own, order-5 low-pass then high-pass in (b, a) form
+#                (utils.filter_butterworth_withnans), NaN handled as
+#                FILTER_REPLACE_ARTEFACTS says.
+FILTER_RULES = ('reference', 'original')
+# The groups whose features filter: they get params['FILTER_RULE'] (group_settings).
+FILTER_GROUPS = ('amplitude', 'FD', 'rEEG', 'connectivity')
+
+
+def check_filter_rule(rule):
+    """Raise ValueError naming params['FILTER_RULE'] unless rule is in FILTER_RULES."""
+    if not isinstance(rule, str) or rule not in FILTER_RULES:
+        raise ValueError("params['FILTER_RULE'] must be 'reference' or 'original'; got %r" % (rule,))
+
+
+def filter_rule(settings):
+    """The filter rule in settings: all the settings, or those of one group as
+    group_settings gives them. 'original' if there is none, e.g. in a group's
+    dictionary passed directly to its feature function."""
+    rule = settings.get('FILTER_RULE', 'original')
+    check_filter_rule(rule)
+    return rule
+
+
 def group_settings(params, group):
     """A copy of the settings of one group, params[group], for its feature
     function (main_spectral, main_connectivity, main_rEEG, ...). The functions
     see only their group, so the groups that compute windows get params'
-    'HOP_RULE' too."""
+    'HOP_RULE' too, and those that filter (FILTER_GROUPS) its 'FILTER_RULE'."""
     settings = copy.deepcopy(params[group])
     if group in ('spectral', 'connectivity', 'rEEG') and 'HOP_RULE' in params:
         settings['HOP_RULE'] = params['HOP_RULE']
+    if group in FILTER_GROUPS and 'FILTER_RULE' in params:
+        settings['FILTER_RULE'] = params['FILTER_RULE']
     return settings
 
 
@@ -302,6 +336,8 @@ def NEURAL_parameters():
     #          2) linear interpolation('linear_interp')
     #          3) cubic spline interpolation('cubic_interp')
     #          4) NaN('nans'): replace with cubic spline before filtering and then NaN's % after filtering
+    # Only with params['FILTER_RULE'] = 'original': the reference filter always sets NaN to 0
+    # before filtering and restores them after.
     params['FILTER_REPLACE_ARTEFACTS'] = 'nans'
 
     params['amplitude'] = dict()
@@ -488,6 +524,11 @@ def NEURAL_parameters():
     # for some lengths and overlaps (utils.hop_length). Also the number of windows in the analytic
     # coherence threshold: the actual number, or the original's nominal one.
     params['HOP_RULE'] = 'reference'
+
+    # Which band-pass filter amplitude, FD, connectivity_corr and rEEG use (FILTER_RULES above):
+    # 'reference': neural_eeg_features 0.6.1's, over the whole recording (utils.bandpass_recording;
+    # FILTER_REPLACE_ARTEFACTS then has no effect); 'original': the original NEURAL's, per epoch.
+    params['FILTER_RULE'] = 'original'
 
     params['EPOCH_IGNORE_PRC_NANS'] = 50  # if epoch has â‰¥ EPOCH_IGNORE_PRC_NANS (percent) then ignore
 

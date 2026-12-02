@@ -136,10 +136,10 @@ def rEEG_asymmetry(reeg):
     return (B - A) / (A + B)
 
 
-def main_rEEG(x, Fs, feat_name, params=None):
+def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
     """
-    Syntax: featx = rEEG(x, Fs, feat_name, params)
-    
+    Syntax: featx = rEEG(x, Fs, feat_name, params, filtered)
+
     Inputs:
         x          - epoch of EEG data (size 1 x N)
         Fs         - sampling frequency (in Hz)
@@ -148,8 +148,19 @@ def main_rEEG(x, Fs, feat_name, params=None):
                      'rEEG_mean', 'rEEG_width' and 'rEEG_SD' were removed
                      (ValueError)
         params  - parameters (as dictionary);
-                     see NEURAL_parameters() for examples
-    
+                     see NEURAL_parameters() for examples. 'FILTER_RULE'
+                     (NEURAL_parameters.filter_rule; none: 'original'):
+                     'reference', the filter of neural_eeg_features 0.6.1
+                     (utils.bandpass_recording); 'original', each rEEG window
+                     filtered on its own (utils.filter_butterworth_withnans,
+                     with 'FILTER_REPLACE_ARTEFACTS')
+        filtered   - with params['FILTER_RULE'] = 'reference' only: the band
+                     filtered samples of this rEEG window, one array per band
+                     of 'freq_bands', cut from the filtered whole recording
+                     (generate_all_features does this). None: x is taken for
+                     the whole recording and filtered here
+                     (utils.bandpass_bands). Ignored with the original rule.
+
     Outputs:
         featx  - feature at each frequency band
     
@@ -196,6 +207,27 @@ def main_rEEG(x, Fs, feat_name, params=None):
     N_freq_bands = len(freq_bands)
     if N_freq_bands == 0:
         N_freq_bands = 1
+
+    if NEURAL_parameters.filter_rule(params) == "reference" and not len(freq_bands) == 0:
+        bands = utils.filter_bands(params["freq_bands"])
+        if filtered is None:
+            filtered = utils.bandpass_bands(x, Fs, bands, "rEEG freq_bands", "x")
+        featx = np.empty(len(bands))
+        for n in range(len(bands)):
+            reeg = gen_rEEG(
+                np.array(filtered[n], dtype=float),
+                params["overlap"],
+                params["L_window"],
+                params["window_type"],
+                Fs,
+                params["APPLY_LOG_LINEAR_SCALE"],
+                NEURAL_parameters.hop_rule(params),
+            )
+            try:
+                featx[n] = eval(feat_name)(reeg)
+            except:
+                raise ValueError("Feature function not found: %s" % feat_name)
+        return featx
 
     x_orig = x.copy()
 

@@ -119,10 +119,10 @@ def fd_katz(x, dum=0):
     return D
 
 
-def main_fd(x, fs, feat_name="fd_higuchi", params=None):
+def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
     """Return the fractal dimension (FD) of a signal for each frequency band.
 
-    Syntax: band_features = main_fd(x, fs, feat_name, params)
+    Syntax: band_features = main_fd(x, fs, feat_name, params, filtered)
 
     Inputs:
         x          - epoch of EEG data (1-D array of N samples)
@@ -132,9 +132,17 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None):
                      or None means 'higuchi'); 'fd_higuchi' (default) or
                      'fd_katz' choose directly
         params     - FD settings (dictionary); None or empty uses the NEURAL
-                     defaults. Reads 'freq_bands', 'FILTER_REPLACE_ARTEFACTS',
-                     'qmax' (kmax, read only for fd_higuchi) and, for 'FD',
-                     'method'
+                     defaults (NEURAL_parameters.group_settings). Reads
+                     'freq_bands', 'FILTER_RULE' (NEURAL_parameters.filter_rule;
+                     none: 'original'), with the original rule
+                     'FILTER_REPLACE_ARTEFACTS', 'qmax' (kmax, read only for
+                     fd_higuchi) and, for 'FD', 'method'
+        filtered   - with params['FILTER_RULE'] = 'reference' only: the band
+                     filtered samples of this epoch, one array per band (row of
+                     'freq_bands'), cut from the filtered whole recording
+                     (generate_all_features does this). None: x is taken for
+                     the whole recording and filtered here
+                     (utils.bandpass_bands). Ignored with the original rule.
 
     Outputs:
         band_features  - fractal dimension for each frequency band
@@ -157,8 +165,9 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None):
     value or type (array, list, number) raises ValueError (MATLAB's
     otherwise-branch was not run, so it is not matched).
     NaN samples are not removed: NaNs left after filtering are skipped by
-    fd_higuchi and make fd_katz return NaN; the 'zeros' and interpolation
-    modes fill gaps during filtering.
+    fd_higuchi and make fd_katz return NaN; with the original filter rule,
+    the 'zeros' and interpolation modes fill gaps during filtering. The
+    reference filter (utils.bandpass_recording) restores every NaN.
 
     Example:
         from NEURAL_py_EEG import utils
@@ -179,13 +188,13 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None):
     if params is None:
         params = NEURAL_parameters.NEURAL_parameters()
         if "FD" in params:
-            params = params["FD"]
+            params = NEURAL_parameters.group_settings(params, "FD")
         else:
             raise ValueError("No default parameters found")
     elif len(params) == 0:
         params = NEURAL_parameters.NEURAL_parameters()
         if "FD" in params:
-            params = params["FD"]
+            params = NEURAL_parameters.group_settings(params, "FD")
         else:
             raise ValueError("No default parameters found")
 
@@ -211,6 +220,20 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None):
     band_count = frequency_bands.shape[0]
     if frequency_bands.size == 0:
         band_count = 1
+
+    if NEURAL_parameters.filter_rule(params) == "reference" and frequency_bands.size > 0:
+        bands = utils.filter_bands(params["freq_bands"])
+        if filtered is None:
+            filtered = utils.bandpass_bands(x, fs, bands, "FD freq_bands", "x")
+        band_features = np.empty(len(bands))
+        for band_index in range(len(bands)):
+            band_samples = np.array(filtered[band_index], dtype=float)
+            try:
+                feature_args = (params["qmax"],) if feat_name == "fd_higuchi" else ()
+                band_features[band_index] = eval(feat_name)(band_samples, *feature_args)
+            except:
+                raise ValueError("Feature function not found: %s" % feat_name)
+        return band_features
 
     band_features = np.empty(band_count)
     for band_index in range(band_count):

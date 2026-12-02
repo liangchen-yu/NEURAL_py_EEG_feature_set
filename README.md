@@ -170,6 +170,20 @@ or the original's nominal one. With `'reference'`
 the spectral, connectivity and rEEG windows must be at least two samples long and overlap by 0 to
 99 %; otherwise `ValueError` names the setting. Any other rule raises `ValueError`.
 
+`params['FILTER_RULE']` selects the band-pass filter of the amplitude, FD and rEEG features and
+`connectivity_corr`. The default is still `'original'`: each epoch (or rEEG window) filtered on
+its own, as the original NEURAL. `'reference'` gives the filter of neural_eeg_features 0.6.1
+(`utils.bandpass_recording`): each channel's whole recording, with missing samples set to 0
+and a Tukey taper over its first and last 2.5 %, filtered forwards and backwards by an order-21
+Butterworth band-pass (second-order sections), once per band and call; missing samples are
+restored and the epochs are cut from the result. `FILTER_REPLACE_ARTEFACTS` then has no effect.
+With `'reference'`, each band of these features must have finite edges, a lower edge above
+0 Hz and an upper edge above the lower one and below the Nyquist frequency (half the sampling
+rate), the recording more than 129 samples, and no channel an infinite sample; otherwise
+`ValueError` names the band or the channel, before anything is computed. The feature functions
+called directly check the same, for the array they are given. Any other rule raises
+`ValueError`.
+
 One effect is temporary, until the missing-data rules change in step 5: gaps in single channels can make
 connectivity, and so a default call, fail. Missing samples are removed from each channel separately, so
 those of a pair can have different numbers of 4 s windows, and then `connectivity_coh_mean` fails
@@ -192,11 +206,12 @@ windows, in the same runs) and 4.1 times for 60 min (3.8).
 The paired timings are in sections 8, 9 and 11 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
 These lines restore the original values of the
-settings that step 3 changed:
+settings that step 3 changed, and of the filter rule that step 4 adds:
 ```
   params = NEURAL_parameters.NEURAL_parameters()
   params['EPOCH_LENGTH'], params['EPOCH_OVERLAP'] = 64, 50
   params['HOP_RULE'] = 'original'
+  params['FILTER_RULE'] = 'original'  # already the default (step 4)
   params['spectral'].update(L_window=2, overlap=50, window_type='hamm', n_fft=None)
   params['connectivity'].update(method='bartlett-PSD', L_window=8, overlap=75, window_type='hamm', n_fft=None)
   # rEEG: the four common bands, on the ordinary epochs
