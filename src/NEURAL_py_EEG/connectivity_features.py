@@ -386,7 +386,7 @@ def connectivity_coh(
     :param freq_bands:
     :return:
     """
-    params_st, Fs = NEURAL_parameters.plain_settings(params_st), NEURAL_parameters.plain_number(Fs)
+    params_st, Fs = dict(NEURAL_parameters.plain_settings(params_st)), NEURAL_parameters.plain_number(Fs)
 
     # check to see if using the right PSD estimate
     # (only 'PSD' or 'bartlett-PSD' allowed; upper or lower case, as in gen_spectrum)

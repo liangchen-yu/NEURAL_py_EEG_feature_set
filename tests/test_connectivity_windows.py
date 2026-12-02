@@ -266,6 +266,43 @@ def test_other_methods_still_become_bartlett_for_coherence(method):
     assert not np.array_equal(value(BSI, method=method), value(BSI))
 
 
+def call_coherence(entry_point, settings):
+    x = EPOCH.copy()
+    labels = np.array(inputs.CHANNELS)
+    if entry_point == "main_connectivity":
+        return connectivity_features.main_connectivity(x, 64, COH, labels, settings)
+
+    ileft, iright = connectivity_features.channel_hemispheres(labels)
+    ipairs = connectivity_features.channel_hemisphere_pairs(labels)
+    bands = np.array(settings["freq_bands"])
+    return connectivity_features.connectivity_coh(
+        x, 64, settings, len(labels), ileft, iright, ipairs, len(bands), bands, COH,
+    )
+
+
+@pytest.mark.parametrize("entry_point", ["main_connectivity", "connectivity_coh"])
+@pytest.mark.parametrize("method", ["periodogram", "robust-PSD"])
+def test_bartlett_fallback_keeps_the_callers_settings(entry_point, method):
+    settings = group(method=method)
+    original = copy.deepcopy(settings)
+    results = []
+    for _ in range(2):
+        with pytest.warns(DeprecationWarning, match="Forcing PSD method.*Bartlett PSD"):
+            results.append(call_coherence(entry_point, settings))
+        assert settings == original
+    np.testing.assert_array_equal(results[0], results[1])
+
+
+@pytest.mark.parametrize("entry_point", ["main_connectivity", "connectivity_coh"])
+@pytest.mark.parametrize("method", ["periodogram", "robust-PSD"])
+def test_welch_fallback_keeps_the_callers_settings_on_error(entry_point, method):
+    settings = group(method=method, coherence_zero_level="")
+    original = copy.deepcopy(settings)
+    with pytest.warns(DeprecationWarning, match="Forcing PSD method.*Welch PSD"), pytest.raises(ValueError):
+        call_coherence(entry_point, settings)
+    assert settings == original
+
+
 @pytest.mark.parametrize("rate", [64, 63.93, 63.5, 64.1, 99.9, 100, 127.99, 128, 250, 255.9, 256, 1000, 1024])
 def test_a_16_s_epoch_holds_13_windows(rate):
     """As in the reference package at all these rates: a threshold of 0.2209."""

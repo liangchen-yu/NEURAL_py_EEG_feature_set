@@ -290,8 +290,10 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   - Interim, until the missing-data rules (step 5) follow: coherence fails when missing samples
     leave the two channels of a pair different numbers of windows (since 3f below; at 64 Hz one
     missing sample), and BSI and correlation when a gap fills an epoch in one channel (with three or
-    more channels) or when staggered gaps leave a pair with no shared samples. (Until 3f coherence at
-    the defaults was not usable at all.) `tests/test_params.py` records these; details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`,
+    more channels) or when staggered gaps leave a pair with no shared samples. (Until 3f, coherence
+    at the defaults was finite on the clean test recording. It used two windows and a threshold
+    of 0.95, which set most frequency bins to zero.) `tests/test_params.py` records these;
+    details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`,
     section 8.
   - New: `tests/test_epoch_settings.py`. `tests/test_complete_epochs.py` and
     `tests/test_epoch_count.py` check the epoch rules at the default and the original settings.
