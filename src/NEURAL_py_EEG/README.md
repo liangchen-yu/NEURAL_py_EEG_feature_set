@@ -90,9 +90,13 @@ All default parameters are set in the function `NEURAL_parameters()` in the file
 ```
 `params` is not changed by the call; a missing, unknown or mistyped setting raises
 `ValueError` naming it. The defaults are those of the original NEURAL (commit 78c9425), except
-those changed in step 3 of the changes to match neural_eeg_features 0.6.1 (16 s epochs
+those changed in steps 3 and 4 of the changes to match neural_eeg_features 0.6.1 (16 s epochs
 with 75 % overlap; 4 s Blackman-Harris spectral and connectivity windows with 75 % overlap and a
-4096-point FFT, with the Welch PSD; the hops between windows, `params['HOP_RULE']`; and rEEG); the repository's README shows how to
+4096-point FFT, with the Welch PSD; the hops between windows, `params['HOP_RULE']`; rEEG; and the
+band-pass filter of the amplitude, FD and rEEG features and `connectivity_corr`,
+`params['FILTER_RULE']`: the whole recording of each channel, a Tukey taper and an order-21
+Butterworth band-pass, so that an epoch's values depend on the whole recording, and
+`FILTER_REPLACE_ARTEFACTS` has no effect); the repository's README shows how to
 restore the original settings, and what `generate_all_features` reads from `params`.
 
 

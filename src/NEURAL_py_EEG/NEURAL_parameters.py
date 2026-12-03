@@ -153,7 +153,7 @@ def hop_rule(settings):
 
 # Which band-pass filter the features that filter use, params['FILTER_RULE']
 # (amplitude, FD, connectivity_corr and rEEG):
-#   'reference': as neural_eeg_features 0.6.1 (its _numeric.bandpass): the whole
+#   'reference': (default) as neural_eeg_features 0.6.1 (its _numeric.bandpass): the whole
 #                recording of each channel, NaN set to 0 and restored after, a
 #                Tukey taper (alpha 0.05), a zero-phase Butterworth band-pass of
 #                design order 21 in second-order sections
@@ -176,9 +176,9 @@ def check_filter_rule(rule):
 
 def filter_rule(settings):
     """The filter rule in settings: all the settings, or those of one group as
-    group_settings gives them. 'original' if there is none, e.g. in a group's
-    dictionary passed directly to its feature function."""
-    rule = settings.get('FILTER_RULE', 'original')
+    group_settings gives them. 'reference' if there is none, e.g. in a group's
+    dictionary passed directly to its feature function (as for HOP_RULE)."""
+    rule = settings.get('FILTER_RULE', 'reference')
     check_filter_rule(rule)
     return rule
 
@@ -528,7 +528,7 @@ def NEURAL_parameters():
     # Which band-pass filter amplitude, FD, connectivity_corr and rEEG use (FILTER_RULES above):
     # 'reference': neural_eeg_features 0.6.1's, over the whole recording (utils.bandpass_recording;
     # FILTER_REPLACE_ARTEFACTS then has no effect); 'original': the original NEURAL's, per epoch.
-    params['FILTER_RULE'] = 'original'
+    params['FILTER_RULE'] = 'reference'
 
     params['EPOCH_IGNORE_PRC_NANS'] = 50  # if epoch has â‰¥ EPOCH_IGNORE_PRC_NANS (percent) then ignore
 

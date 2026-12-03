@@ -18,8 +18,10 @@ neural_eeg_features 0.6.1, seven features were removed, `amplitude_skew` and
 independently, and only complete epochs are used, which changes the epoch-based features of
 recordings that do not end on an epoch boundary; and default settings are changed to the
 reference package's, for rEEG, the epochs (16 s with 75 % overlap), the spectral and the
-connectivity windows (4 s Blackman-Harris, 75 % overlap, 4096-point FFT; Welch PSD) and the hops
-between windows, which changes the default values of all these features (see "Changes to match neural_eeg_features 0.6.1").
+connectivity windows (4 s Blackman-Harris, 75 % overlap, 4096-point FFT; Welch PSD), the hops
+between windows and the feature filters (the whole recording, a Tukey taper and an order-21
+Butterworth band-pass, for the amplitude, FD and rEEG features and `connectivity_corr`), which
+changes the default values of all these features (see "Changes to match neural_eeg_features 0.6.1").
 With the original settings passed as `params`, the results are those described above.
 
 ### Changes to match neural_eeg_features 0.6.1
@@ -261,8 +263,8 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   - The original rEEG: `params['rEEG'].update(freq_bands=[[0.5, 4], [4, 7], [7, 13], [13, 30]],
     EPOCH_LENGTH=None, EPOCH_OVERLAP=None)` (both None: the ordinary epochs); the tests pass
     it, and all stored outputs at the original settings are identical to before. The rEEG
-    comparisons with the reference fixtures still need step 4 (filters): with the reference's
-    whole-recording filter emulated in memory they all pass (`tests/test_neural_eeg_features_defaults.py`).
+    comparisons with the reference fixtures still needed step 4 (filters; they pass since 4c):
+    with the reference's whole-recording filter emulated in memory they all passed.
     Other inputs can also need step 5: a window at least half missing gives NaN here, a value
     in the reference package.
     New: `tests/test_reeg_windows.py`.
@@ -401,6 +403,32 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     made by `tests/make_feature_filter_reference.py`), with the reference's design and filtered
     samples, which CI checks on every platform.
   - New: `tests/test_feature_filter.py`.
+- **The reference package's feature filter by default** (4c): **default values of the amplitude
+  features, FD, `connectivity_corr` and the rEEG features change**; every other output is
+  bit-identical.
+  - `params['FILTER_RULE'] = 'reference'` (before: `'original'`), also for a group's dictionary
+    without the key, as for `HOP_RULE`. The original filters: `params['FILTER_RULE'] =
+    'original'`; all stored outputs at the original settings are identical to before.
+  - An epoch's values now depend on the whole recording: the taper scales the first and last
+    2.5 % (7.5 s of 300 s, 90 s of 60 min), and a gap changes the samples near it. Per epoch, the
+    taper changes the first and last two rows of 300 s by more than 1 % in some channel (the
+    envelope mean, median over channels, by -19.9 to -33.3 %), and about 21 rows at each end of
+    60 min (the first by -99.9 %).
+  - Summary change on the two 300 s test recordings, per band: amplitude envelope mean +0.4 to
+    +45.9 %, its SD -1.5 to +49.2 %, skewness -78.6 to +7.7 %, kurtosis -2.5 to +0.5 %,
+    correlation -8.3 to +7.7 %, FD +0.1 %, rEEG -1.3 to +5.5 % (asymmetry +46.7 and +61.0 %).
+  - The reference fixture comparisons that needed step 4 pass: 125 of 170 (was 45); 37 wait
+    for step 5 and 8 for step 6. One more comparison passes by coincidence on the input with
+    missing samples (`STEP_5_HIDDEN`: `amplitude_kurtosis`, summary). 19 of the 23 features
+    match at the defaults (all but IBI); the 11 filtered ones also at 63.93, 127.99 and 100 Hz.
+  - With a channel that has no sample left in an epoch, `connectivity_corr` at the defaults
+    still fails until step 5, now in `signal.hilbert` (`N must be positive`; with the original
+    settings in the filter, `IndexError`).
+  - Runtime: the 19 non-IBI features take 2.8 times as long as at the original settings for
+    300 s and 2.6 times for 60 min (4.7 and 4.4 times with the per-epoch filter, in the same
+    runs). `connectivity_corr` needs more memory: a peak of 434 MB for 60 min of 8 channels
+    (88 MB before).
+  - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 12.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

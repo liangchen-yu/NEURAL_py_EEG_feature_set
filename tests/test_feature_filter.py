@@ -3,9 +3,10 @@
 channel's whole recording band-pass filtered once per band (NaN set to 0, a
 Tukey taper with alpha 0.05, a zero-phase Butterworth band-pass of design
 order 21 in second-order sections, NaN restored), and the epochs cut from it.
-Used by the amplitude, FD and rEEG features and connectivity_corr. The default
-is still 'original' (the original NEURAL's per-epoch filters), which these
-tests also check is unchanged; the reference rule is passed explicitly.
+Used by the amplitude, FD and rEEG features and connectivity_corr. It is the
+default (since commit 4c); 'original' keeps the original NEURAL's per-epoch
+filters, which these tests also check are unchanged. The comparisons with the
+reference fixtures at 64 and 256 Hz are in tests/test_neural_eeg_features_defaults.py.
 
 Recorded values of the reference package (tests/feature_filter_reference_0.6.1.json,
 made by tests/make_feature_filter_reference.py with the reference package; it is
@@ -146,13 +147,13 @@ def original_filter_calls(monkeypatch):
 # ---------------------------------------------------------------------------
 # The setting
 # ---------------------------------------------------------------------------
-def test_the_default_is_still_the_original_filter():
-    """Until commit 4c, which makes 'reference' the default; the original
-    settings select the original filter explicitly."""
+def test_the_default_is_the_reference_filter():
+    """Also for a group's dictionary without the key (as HOP_RULE); the
+    original settings select the original filter explicitly."""
     assert P.FILTER_RULES == ("reference", "original")
-    assert P.NEURAL_parameters()["FILTER_RULE"] == "original"
+    assert P.NEURAL_parameters()["FILTER_RULE"] == "reference"
     assert neural_outputs.original_settings()["FILTER_RULE"] == "original"
-    assert P.filter_rule({}) == P.filter_rule(P.NEURAL_parameters()["amplitude"]) == "original"
+    assert P.filter_rule({}) == P.filter_rule(P.NEURAL_parameters()["amplitude"]) == "reference"
     assert neural_outputs.FILTER_GROUPS == P.FILTER_GROUPS
 
 
@@ -226,10 +227,10 @@ def test_an_edited_default_reaches_every_call(feature, monkeypatch):
             return MAIN[group](x.copy(), 64, feature, params)
 
     before_call, before_direct = summary(run([feature]), feature), [direct(None), direct({})]
-    edited = settings("reference")
+    edited = settings("original")
     monkeypatch.setattr(P, "NEURAL_parameters", lambda: copy.deepcopy(edited))
     assert not np.allclose(summary(run([feature]), feature), before_call, rtol=1e-6, atol=0)
-    assert np.array_equal(summary(run([feature]), feature), summary(run([feature], settings()), feature))
+    assert np.array_equal(summary(run([feature]), feature), summary(run([feature], settings("original")), feature))
     expected = direct(P.group_settings(edited, group))
     for nothing, before in zip((None, {}), before_direct):
         after = direct(nothing)
@@ -302,8 +303,8 @@ def test_the_written_out_definition_is_the_same_bit_for_bit():
     package's filter independently (its reference_style_bandpass)."""
     for x, rate in ((recorder.short_array(), 63.93), (X64[:, 3], 64), (inputs.make_input("256 Hz")[0][:, 0], 256)):
         for band in recorder.BANDS:
-            np.testing.assert_array_equal(utils.bandpass_recording(x, rate, *band),
-                                          defaults.reference_style_bandpass(x, rate, *band))
+            defaults.assert_same_bits(utils.bandpass_recording(x, rate, *band),
+                                      defaults.reference_style_bandpass(x, rate, *band))
 
 
 def test_nan_and_special_inputs():
@@ -424,9 +425,9 @@ def test_features_that_do_not_filter_do_not(filter_calls, original_filter_calls)
         assert a.equals(b)
 
 
-@pytest.mark.parametrize("params", [None, "original settings", "defaults with 'original'"])
+@pytest.mark.parametrize("params", ["original settings", "defaults with 'original'"])
 def test_the_original_rule_never_uses_the_new_filter(params, filter_calls):
-    params = {None: None, "original settings": neural_outputs.original_settings(),
+    params = {"original settings": neural_outputs.original_settings(),
               "defaults with 'original'": settings("original")}[params]
     run(FILTERED, params)
     assert filter_calls == []
@@ -555,7 +556,7 @@ def test_a_direct_call_filters_its_array_as_the_whole_recording(feature):
                        MAIN[group](x, 64, feature, {k: v for k, v in params.items() if k != "FILTER_RULE"}))
     np.testing.assert_array_equal(direct, with_filtered)
     np.testing.assert_array_equal(x, before)
-    np.testing.assert_array_equal(missing_key, without_rule)  # no key: the original rule (until 4c)
+    np.testing.assert_array_equal(missing_key, direct)  # no key: the reference rule (since 4c)
     assert not np.allclose(direct, without_rule, rtol=1e-6, atol=0)
 
 
@@ -820,42 +821,3 @@ def test_matches_the_reference_package_at_other_rates(name, feature, recorded_ra
         rows = defaults.epoch_rows(epochs["start_seconds"], rate)
     within(np.moveaxis(values[:, rows], 2, 0), [epochs["values"][b] for b in bands],
            "%s %s epochs" % (name, feature), feature)
-
-
-def fixture_cases():
-    """The comparisons with the fixtures (tests/test_neural_eeg_features_defaults.py)
-    of the 11 features that filter that need only this filter (step 4): the
-    inputs without NaN, and rEEG on all three (79 comparisons). The other 17
-    need step 5 too; one of them passes by coincidence (its STEP_5_HIDDEN
-    entry comes with commit 4c)."""
-    params = []
-    for case, results in defaults.REFERENCE["results"].items():
-        for feature in FILTERED:
-            if np.isnan(inputs.make_input(case)[0]).any() and not feature.startswith("rEEG"):
-                continue
-            for level in defaults.LEVELS:
-                if level in results[feature]:
-                    params.append(pytest.param(case, feature, level, id="%s-%s-%s" % (case, feature, level)))
-    return params
-
-
-@pytest.fixture(scope="module")
-def reference_rule():
-    computed = {}
-
-    def get(case, feature):
-        if (case, feature) not in computed:
-            x, rate = inputs.make_input(case)
-            computed[case, feature] = run([feature], settings(), x=x, rate=rate)
-        return computed[case, feature]
-
-    return get
-
-
-@pytest.mark.parametrize("case, feature, level", fixture_cases())
-def test_matches_the_reference_fixtures(case, feature, level, reference_rule):
-    defaults.check(case, feature, level, reference_rule(case, feature))
-
-
-def test_seventy_nine_fixture_comparisons():
-    assert len(fixture_cases()) == 79

@@ -149,7 +149,7 @@ def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
                      (ValueError)
         params  - parameters (as dictionary);
                      see NEURAL_parameters() for examples. 'FILTER_RULE'
-                     (NEURAL_parameters.filter_rule; none: 'original'):
+                     (NEURAL_parameters.filter_rule; none: 'reference'):
                      'reference', the filter of neural_eeg_features 0.6.1
                      (utils.bandpass_recording); 'original', each rEEG window
                      filtered on its own (utils.filter_butterworth_withnans,

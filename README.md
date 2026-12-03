@@ -116,7 +116,8 @@ same edges raise `ValueError`.
 The top-level `FREQ_BANDS` and `FILTER_REPLACE_ARTEFACTS` are not read by
 `generate_all_features`; they only give the groups their defaults inside
 `NEURAL_parameters()`. Assigning a new value to them (`params['FREQ_BANDS'] = [...]`) therefore
-changes nothing; change a group's own `freq_bands` or `FILTER_REPLACE_ARTEFACTS` instead.
+changes nothing; change a group's own `freq_bands` or `FILTER_REPLACE_ARTEFACTS` instead (a
+group's `FILTER_REPLACE_ARTEFACTS` acts only with the original filter, `FILTER_RULE = 'original'`).
 In `NEURAL_parameters()`, though, the spectral, amplitude and connectivity
 `freq_bands` are the very list `FREQ_BANDS`, so editing that list in place
 (`params['FREQ_BANDS'][0][1] = 3`) changes those three groups' bands (not rEEG's band, FD's
@@ -128,7 +129,7 @@ or `EEG_DATA_DIR_CSV` (the sampling rate after preprocessing is the `Fs_new` arg
 `preprocessing_EEG.main_preprocessing`, default 64 Hz; the montage is that of
 `utils.set_bi_montage`).
 
-Step 3 of the changes to match neural_eeg_features 0.6.1 changed several defaults of the
+Steps 3 and 4 of the changes to match neural_eeg_features 0.6.1 changed several defaults of the
 original NEURAL (commit 78c9425) to that package's (see
 `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`): the ordinary epochs are 16 s with
 75 % overlap, one every 4 s (`params['EPOCH_LENGTH']` and `['EPOCH_OVERLAP']`; before: 64 s
@@ -171,12 +172,17 @@ the spectral, connectivity and rEEG windows must be at least two samples long an
 99 %; otherwise `ValueError` names the setting. Any other rule raises `ValueError`.
 
 `params['FILTER_RULE']` selects the band-pass filter of the amplitude, FD and rEEG features and
-`connectivity_corr`. The default is still `'original'`: each epoch (or rEEG window) filtered on
-its own, as the original NEURAL. `'reference'` gives the filter of neural_eeg_features 0.6.1
-(`utils.bandpass_recording`): each channel's whole recording, with missing samples set to 0
-and a Tukey taper over its first and last 2.5 %, filtered forwards and backwards by an order-21
-Butterworth band-pass (second-order sections), once per band and call; missing samples are
-restored and the epochs are cut from the result. `FILTER_REPLACE_ARTEFACTS` then has no effect.
+`connectivity_corr`. Step 4 made the filter of neural_eeg_features 0.6.1 the default
+(`'reference'`, `utils.bandpass_recording`): each channel's whole recording, with missing samples
+set to 0 and a Tukey taper over its first and last 2.5 % (7.5 s of 5 min, 90 s of 60 min), is
+filtered forwards and backwards by an order-21 Butterworth band-pass (second-order sections),
+once per band and call; missing samples are restored and the epochs are cut from the result.
+`FILTER_REPLACE_ARTEFACTS` has no effect with it. An epoch's values therefore depend on the whole
+recording, not only on its own samples: the same 16 s give other values in a recording that is
+cut differently or has a gap elsewhere, since the taper scales the ends and a gap (filtered as 0)
+changes the samples near it. Whoever processes a recording in pieces gets other values than for
+the whole. `'original'` keeps the original NEURAL's filters: each epoch (or rEEG window) filtered
+on its own, order 5, NaN handled as `FILTER_REPLACE_ARTEFACTS` says.
 With `'reference'`, each band of these features must have finite edges, a lower edge above
 0 Hz and an upper edge above the lower one and below the Nyquist frequency (half the sampling
 rate), the recording more than 129 samples, and no channel an infinite sample; otherwise
@@ -189,7 +195,8 @@ connectivity, and so a default call, fail. Missing samples are removed from each
 those of a pair can have different numbers of 4 s windows, and then `connectivity_coh_mean` fails
 (`Feature function not found`): at 64 Hz one missing sample in one channel of a pair is enough (12 windows and
 13); at 64.1 Hz losing one leaves both 13. A gap that fills an epoch in one channel also makes BSI and
-correlation fail (with three or more channels; with two, such an epoch is skipped). Staggered gaps
+correlation fail (with three or more channels; with two, such an epoch is skipped; correlation, since
+step 4, in `signal.hilbert`, as the pair has no sample left). Staggered gaps
 can also cause a failure: at 64 Hz, gaps at 40–48 s and 48–56 s in opposite channels of a pair left each
 channel with data but no shared samples in the epoch starting at 40 s. With two other channels
 clean, the epoch passed the missing-data check and `connectivity_corr` failed in `hilbert`.
@@ -200,18 +207,21 @@ Artefact removal marks the same samples in every retained channel, so it does no
 Across two timing runs on eight channels at 64 Hz, the 19 non-IBI features took 3.8–4.2 times
 as long as at the original settings for 300 s of data, and 3.4–4.6 times as long for 60 min
 (with two later measurements), with the 16 s epochs alone. With the spectral windows as well, they
-took 4.4 times as long for 300 s (single runs 3.9–5.3) and 4.0 times for 60 min. With all the defaults
-(the connectivity windows too) they take 4.7 times as long for 300 s (4.4 times without the connectivity
-windows, in the same runs) and 4.1 times for 60 min (3.8).
-The paired timings are in sections 8, 9 and 11 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
+took 4.4 times as long for 300 s (single runs 3.9–5.3) and 4.0 times for 60 min. With the connectivity
+windows too they took 4.7 times as long for 300 s (4.4 times without the connectivity
+windows, in the same runs) and 4.1 times for 60 min (3.8). With all the defaults (the whole-recording
+filter of step 4 too, which is faster than the per-epoch one) they take 2.8 times as long for 300 s and
+2.6 times for 60 min (4.7 and 4.4 times with the per-epoch filter, in the same runs). `connectivity_corr`
+then needs more memory: a peak of 434 MB for 60 min of 8 channels (88 MB with the per-epoch filter).
+The paired timings are in sections 8, 9, 11 and 12 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
 These lines restore the original values of the
-settings that step 3 changed, and of the filter rule that step 4 adds:
+settings that steps 3 and 4 changed:
 ```
   params = NEURAL_parameters.NEURAL_parameters()
   params['EPOCH_LENGTH'], params['EPOCH_OVERLAP'] = 64, 50
   params['HOP_RULE'] = 'original'
-  params['FILTER_RULE'] = 'original'  # already the default (step 4)
+  params['FILTER_RULE'] = 'original'  # the original per-epoch filters
   params['spectral'].update(L_window=2, overlap=50, window_type='hamm', n_fft=None)
   params['connectivity'].update(method='bartlett-PSD', L_window=8, overlap=75, window_type='hamm', n_fft=None)
   # rEEG: the four common bands, on the ordinary epochs
@@ -283,7 +293,9 @@ another epoch are not used, and a recording shorter than one epoch (16 s by defa
 0.6.1, so they need at least 128 s; their values are in the rows of the ordinary epochs
 starting with their windows or, if none starts there, of the last complete one starting
 before; if two rEEG windows fall in one row (ordinary epochs too coarse for the rEEG
-windows), `ValueError` says which. See
+windows), `ValueError` says which. The amplitude, FD and rEEG features and `connectivity_corr`
+use the band-pass filter of neural_eeg_features 0.6.1 on each channel's whole recording
+(`params['FILTER_RULE']`, above). See
 [docs/CHANGES_vs_neural_eeg_features_0.6.1.md](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
 The NEURAL paper specifies Pearson correlation for `connectivity_corr` ([arXiv:1704.05694](https://arxiv.org/abs/1704.05694), Table B.3).
@@ -412,7 +424,9 @@ This maintained version keeps NEURAL_py working with current Python libraries an
 places where the Python port did not do what MATLAB NEURAL does. Regression tests compare it with
 the original code (commit
 [78c9425](https://github.com/BrianMur92/NEURAL_py_EEG_feature_set/commit/78c94258e4a3e6504e469f418443c78926e1a6be)).
-No default parameter was changed. Results differ from the original only:
+Default parameters are those of the original, except those changed to match
+neural_eeg_features 0.6.1 (steps 3 and 4, below; the original settings can be passed as `params`).
+Results differ from the original only:
 
 - for `spectral_diff`, by design: it includes the fix of MATLAB commit a279ddd (2020-04-23),
   which the Python port never received, so default `spectral_diff` values change (they can only
@@ -450,7 +464,10 @@ No default parameter was changed. Results differ from the original only:
   windows and the window count of the coherence threshold (`params['HOP_RULE']`) and the
   connectivity windows (Welch PSD of 4 s Blackman-Harris windows with 75 % overlap and a
   4096-point FFT instead of Bartlett with 8 s windows; for BSI and coherence), and epoch lengths,
-  overlaps and FFT lengths that cannot be used raise `ValueError`; with the original
+  overlaps and FFT lengths that cannot be used raise `ValueError`. Step 4 makes the reference
+  package's filter the default for the amplitude, FD and rEEG features and `connectivity_corr`
+  (`params['FILTER_RULE']`: the whole recording, a Tukey taper, an order-21 Butterworth
+  band-pass; before: each epoch on its own, order 5); with the original
   settings passed as `params` (see "All default parameters" above) the results are those
   above, as the tests check. rEEG's log-linear scaling (`APPLY_LOG_LINEAR_SCALE`, off by
   default) now works: it never changed a value before;
@@ -777,7 +794,12 @@ pandas 2.3.3 and pandas 3)
   (fills NaN, except in its `'cubic_interp'` and `'nans'` modes),
   `utils.replace_start_ends_NaNs_with_zeros` and `utils.naninterp`.
   `remove_artefacts` relies on this and passes copies itself.
-- Infinite values (+/-inf) that reach one of NEURAL's Butterworth filters
+- Infinite values (+/-inf): with the default filter (`FILTER_RULE = 'reference'`), a channel
+  with an infinite sample makes `generate_all_features` raise `ValueError` naming it, before
+  any feature is computed, when a feature that filters is requested (amplitude, FD, rEEG,
+  `connectivity_corr`; the reference package rejects infinity in any input). With the original
+  filter, an infinite sample makes the feature fail with an `IndexError`, as before. In
+  preprocessing, infinite values that reach one of NEURAL's Butterworth filters
   make `remove_artefacts` stop with an `IndexError` (in
   `utils.replace_start_ends_NaNs_with_zeros`). An infinity right next to a
   run of zeros of 1 s or more can be turned into NaN by the flat-zero check

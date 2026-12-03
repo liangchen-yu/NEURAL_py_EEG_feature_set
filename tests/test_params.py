@@ -22,6 +22,7 @@ import contextlib
 import copy
 import inspect
 import io
+import traceback
 import warnings
 
 import numpy as np
@@ -30,7 +31,7 @@ import pytest
 import edge_cases
 import neural_outputs
 from NEURAL_py_EEG import (IBI_features, NEURAL_parameters, amplitude_features, connectivity_features,
-                           fd_features, generate_all_features, rEEG, spectral_features)
+                           fd_features, generate_all_features, rEEG, spectral_features, utils)
 
 FS = 64
 CHANNELS = ["F3_C3", "F4_C4", "C3_O1", "C4_O2"]
@@ -73,15 +74,49 @@ def assert_same_outputs(a, b):
         assert np.array_equal(x.to_numpy(dtype=float), y.to_numpy(dtype=float), equal_nan=True)
 
 
+def requested_bands(feature, params):
+    """The (low, high) edges of the bands a feature that filters is asked for,
+    read here from params, not through NEURAL's own band selection
+    (generate_all_features.feature_filter_bands), so that a feature filtered
+    in other bands than requested fails the comparison: each row of its
+    group's 'freq_bands'; FD's and rEEG's flat [low, high] is one band; none
+    for the features that do not filter."""
+    group = feature.split("_")[0]
+    if group not in ("amplitude", "FD", "rEEG") and feature != "connectivity_corr":
+        return []
+    rows = params[group]["freq_bands"]
+    if len(rows) and np.ndim(rows) == 1:
+        rows = [rows]
+    return [(float(row[0]), float(row[1])) for row in rows]
+
+
 def direct(feature, params, data=DATA):
     """The per-epoch values of one feature computed directly with its group's
     main_* function and the epochs of params, as generate_all_features does:
-    [channel][epoch][band], or [epoch][band] for connectivity."""
+    [channel][epoch][band], or [epoch][band] for connectivity. With the
+    reference filter (FILTER_RULE, the default since step 4), the function also
+    gets each requested band's samples of the epoch (requested_bands), cut from
+    the channel's whole recording filtered by utils.bandpass_recording."""
     group = feature.split("_")[0]
     eeg = data["eeg_data"]
     epochs = [generate_all_features.overlap_epochs(eeg[c], FS, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"],
                                                    hop_rule=params["HOP_RULE"])
               for c in CHANNELS]
+    bands = requested_bands(feature, params) if params["FILTER_RULE"] == "reference" else []
+    whole = [[utils.bandpass_recording(eeg[c].to_numpy(dtype=float), FS, *band) for band in bands] for c in CHANNELS]
+    filtered = [[generate_all_features.overlap_epochs(y, FS, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"],
+                                                      hop_rule=params["HOP_RULE"]) for y in channel]
+                for channel in whole]  # [channel][band][epoch][sample]
+
+    def extra(c, e=None, window=None):
+        """The filtered samples for main_*: none with the original filter."""
+        if not bands:
+            return {}
+        if c is None:  # connectivity: [band][channel] of epoch e
+            return {"filtered": [[filtered[k][b][e] for k in range(len(CHANNELS))] for b in range(len(bands))]}
+        if window is not None:  # an rEEG window (start, stop)
+            return {"filtered": [whole[c][b][window[0]:window[1]] for b in range(len(bands))]}
+        return {"filtered": [filtered[c][b][e] for b in range(len(bands))]}
     n_bands = generate_all_features.size_feature(feature, params)
 
     def used(x):
@@ -95,7 +130,8 @@ def direct(feature, params, data=DATA):
                 x = np.array([epochs[c][e] for c in range(len(CHANNELS))])
                 if used(x):
                     result[e] = connectivity_features.main_connectivity(
-                        x, FS, feature, np.array(CHANNELS), NEURAL_parameters.group_settings(params, "connectivity"))
+                        x, FS, feature, np.array(CHANNELS), NEURAL_parameters.group_settings(params, "connectivity"),
+                        **extra(None, e))
             return result
         result = np.full((len(CHANNELS), len(epochs[0]), n_bands), np.nan)
         windows = generate_all_features.reeg_windows(len(eeg), FS, params) if group == "rEEG" else None
@@ -105,12 +141,14 @@ def direct(feature, params, data=DATA):
                 for (start, stop), row in zip(windows, rows):
                     x = eeg[channel].to_numpy(dtype=float)[start:stop]
                     if used(x):
-                        result[c, row] = MAIN[group](x, FS, feature, NEURAL_parameters.group_settings(params, group))
+                        result[c, row] = MAIN[group](x, FS, feature, NEURAL_parameters.group_settings(params, group),
+                                                     **extra(c, window=(start, stop)))
             return result
         for c in range(len(CHANNELS)):
             for e, x in enumerate(epochs[c]):
                 if used(x):
-                    result[c, e] = MAIN[group](x, FS, feature, NEURAL_parameters.group_settings(params, group))
+                    result[c, e] = MAIN[group](x, FS, feature, NEURAL_parameters.group_settings(params, group),
+                                               **extra(c, e))
         return result
 
 
@@ -147,6 +185,7 @@ CHANGED_DEFAULTS = {
     ("connectivity", "window_type"): ("hamm", "blackmanharris"),
     ("connectivity", "n_fft"): (None, 4096),
     (None, "HOP_RULE"): ("original", "reference"),
+    (None, "FILTER_RULE"): ("original", "reference"),
 }
 
 
@@ -205,19 +244,19 @@ SETTINGS_CASES = [
     ("spectral_edge_frequency", {"spectral.total_freq_bands": [1, 25]}, DATA),
     ("spectral_power", {"spectral.freq_bands": TWO_BANDS}, DATA),
     ("amplitude_env_mean", {"amplitude.freq_bands": TWO_BANDS}, DATA),
-    ("amplitude_skew", {"amplitude.FILTER_REPLACE_ARTEFACTS": "zeros"}, DATA_NAN),
+    ("amplitude_skew", {"amplitude.FILTER_REPLACE_ARTEFACTS": "zeros", "FILTER_RULE": "original"}, DATA_NAN),
     ("rEEG_median", {"rEEG.L_window": 4}, DATA),
     ("rEEG_CV", {"rEEG.overlap": 50}, DATA),
     ("rEEG_upper_margin", {"rEEG.window_type": "hann"}, DATA),
     ("rEEG_lower_margin", {"rEEG.freq_bands": TWO_BANDS}, DATA),
-    ("rEEG_asymmetry", {"rEEG.FILTER_REPLACE_ARTEFACTS": "zeros"}, DATA_NAN),
+    ("rEEG_asymmetry", {"rEEG.FILTER_REPLACE_ARTEFACTS": "zeros", "FILTER_RULE": "original"}, DATA_NAN),
     ("rEEG_median", {"rEEG.EPOCH_LENGTH": 64}, DATA),  # 3 windows (0, 32, 64 s) instead of 1
     ("rEEG_CV", {"rEEG.EPOCH_LENGTH": 64, "rEEG.EPOCH_OVERLAP": 0}, DATA),  # 2 windows (0, 64 s)
     ("rEEG_median", {"rEEG.EPOCH_LENGTH": None, "rEEG.EPOCH_OVERLAP": None}, DATA),  # the ordinary epochs
     ("FD", {"FD.method": "katz"}, DATA),
     ("FD", {"FD.qmax": 10}, DATA),
     ("FD", {"FD.freq_bands": [1, 20]}, DATA),
-    ("FD", {"FD.FILTER_REPLACE_ARTEFACTS": "zeros"}, DATA_NAN),
+    ("FD", {"FD.FILTER_REPLACE_ARTEFACTS": "zeros", "FILTER_RULE": "original"}, DATA_NAN),
     ("connectivity_BSI", {"connectivity.method": "bartlett-PSD"}, DATA),
     ("connectivity_BSI", {"connectivity.method": "robust-PSD"}, DATA),
     ("connectivity_BSI", {"connectivity.L_window": 8}, DATA),
@@ -234,12 +273,17 @@ SETTINGS_CASES = [
     ("connectivity_coh_mean", {"connectivity.coherence_zero_alpha": 0.5}, DATA),
     ("connectivity_coh_mean", {"connectivity.freq_bands": TWO_BANDS}, DATA),
     ("connectivity_corr", {"connectivity.freq_bands": TWO_BANDS}, DATA),
-    ("connectivity_corr", {"connectivity.FILTER_REPLACE_ARTEFACTS": "zeros"}, DATA_NAN),
+    ("connectivity_corr", {"connectivity.FILTER_REPLACE_ARTEFACTS": "zeros", "FILTER_RULE": "original"}, DATA_NAN),
     ("spectral_power", {"EPOCH_LENGTH": 32}, DATA),
     ("amplitude_env_SD", {"EPOCH_OVERLAP": 50}, DATA),
     ("FD", {"EPOCH_LENGTH": 64, "EPOCH_OVERLAP": 50}, DATA),  # the original NEURAL's epochs
     ("connectivity_BSI", {"EPOCH_LENGTH": 32, "EPOCH_OVERLAP": 25}, DATA),
     ("spectral_entropy", {"EPOCH_IGNORE_PRC_NANS": 0.1}, DATA_NAN),
+    # the original NEURAL's filters (FILTER_REPLACE_ARTEFACTS acts only with them: its cases above)
+    ("amplitude_env_SD", {"FILTER_RULE": "original"}, DATA_NAN),
+    ("FD", {"FILTER_RULE": "original"}, DATA),
+    ("rEEG_median", {"FILTER_RULE": "original"}, DATA),
+    ("connectivity_corr", {"FILTER_RULE": "original"}, DATA),
 ]
 
 
@@ -254,8 +298,10 @@ def test_setting_reaches_the_feature(feature, settings, data):
     np.testing.assert_array_equal(new, expected)
     names = out[1]
     assert names == generate_all_features.get_feature_names(params, [feature])
-    # ... and differ from those with the defaults.
-    default = run([feature], None, data)
+    # ... and differ from those with the defaults (with the original filter where
+    # the case sets it, as FILTER_REPLACE_ARTEFACTS acts only with it).
+    default = run([feature], change(FILTER_RULE="original") if settings.get("FILTER_RULE") == "original"
+                  and len(settings) > 1 else None, data)
     old = per_epoch_values(feature, default)
     assert names != default[1] or new.shape != old.shape or not np.array_equal(new, old, equal_nan=True)
     # An untouched NEURAL_parameters() still gives the defaults.
@@ -314,9 +360,17 @@ def test_known_failure_with_a_channel_without_data_in_an_epoch(channel, settings
     data = with_gap(CHANNELS, channel, start, seconds)
     with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
         run([feature], settings(), data)
-    # coherence already fails at the first epoch that holds a part of the gap (unequal numbers of windows)
-    unequal_windows = feature == "connectivity_coh_mean"
-    assert type(raised.value.__context__) is (ValueError if unequal_windows else IndexError)
+    cause = raised.value.__context__
+    if feature == "connectivity_coh_mean":
+        # coherence already fails at the first epoch that holds a part of the gap (unequal numbers of windows)
+        assert type(cause) is ValueError
+    elif feature == "connectivity_corr" and settings is NEURAL_parameters.NEURAL_parameters:
+        # since step 4: the reference filter (whole recording) keeps the gap's NaN, and the pair has no
+        # sample left for the envelope; the original filter fails on the all-NaN epoch itself (IndexError)
+        assert type(cause) is ValueError and str(cause) == "N must be positive."
+        assert "hilbert" in [frame.name for frame in traceback.extract_tb(cause.__traceback__)]
+    else:
+        assert type(cause) is IndexError
     assert np.isfinite(run(["spectral_power"], settings(), data)[2]["spectral_power"]).all()
 
 
@@ -767,6 +821,9 @@ BAD_PARAMS = [
     ("number for the hop rule", lambda p: dict(p, HOP_RULE=1), r"params\['HOP_RULE'\] must be a string, not a number"),
     ("unknown hop rule", lambda p: dict(p, HOP_RULE="Reference"),
      r"^params\['HOP_RULE'\] must be 'reference' or 'original'; got 'Reference'$"),
+    ("missing filter rule", lambda p: without(p, "FILTER_RULE"), r"params\['FILTER_RULE'\] is missing"),
+    ("unknown filter rule", lambda p: dict(p, FILTER_RULE="sos"),
+     r"^params\['FILTER_RULE'\] must be 'reference' or 'original'; got 'sos'$"),
     ("missing FFT length", lambda p: without(p, "spectral", "n_fft"), r"params\['spectral'\]\['n_fft'\] is missing"),
     ("missing connectivity FFT length", lambda p: without(p, "connectivity", "n_fft"),
      r"params\['connectivity'\]\['n_fft'\] is missing"),

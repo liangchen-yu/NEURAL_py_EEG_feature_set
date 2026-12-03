@@ -53,17 +53,23 @@ CHANGES = {
     "6": "step 6 (burst detector and IBI features)",
 }
 ORDER = list(CHANGES)
-DONE = {"3c", "3d", "3e", "3f"}  # the changes made so far; each commit of step 3 and later adds its own
+DONE = {"3c", "3d", "3e", "3f", "4"}  # the changes made so far; each commit of step 3 and later adds its own
 
 
 # Comparisons that already pass although NEURAL and the reference package still
-# treat the input's NaN differently (step 5), because a median hides it: 11
-# channel-epochs have an edge frequency here and NaN in the reference package,
-# which changes the per-channel median of one channel only, F4_C4 (26.977 Hz here,
-# 26.984 there), and neither value is one of the two middle ones of the 8 channels,
-# whose mean is the summary (27.0547 Hz). The per-channel and per-epoch comparisons
-# differ and stay expected failures.
-STEP_5_HIDDEN = {("64 Hz with missing samples", "spectral_edge_frequency", "summary")}
+# treat the input's NaN differently (step 5), because a median hides it. The per-channel
+# and per-epoch comparisons of these features differ and stay expected failures.
+# - spectral_edge_frequency: 11 channel-epochs have an edge frequency here and NaN in
+#   the reference package, which changes the per-channel median of one channel only,
+#   F4_C4 (26.977 Hz here, 26.984 there), and neither value is one of the two middle
+#   ones of the 8 channels, whose mean is the summary (27.0547 Hz).
+# - amplitude_kurtosis (step 4): every value that both have is equal; two epochs of
+#   F4_C4 (starting at 108 and 124 s) have a value here and NaN in the reference
+#   package (its 20 % rule), which changes F4_C4's per-channel median in the delta band
+#   only (2.882629 here, 2.826561 there); F4_C4 ranks 2nd of 8 in both, so it is not
+#   one of the two middle channels, whose mean is the summary (2.923501).
+STEP_5_HIDDEN = {("64 Hz with missing samples", "spectral_edge_frequency", "summary"),
+                 ("64 Hz with missing samples", "amplitude_kurtosis", "summary")}
 
 
 def needs(feature, case):
@@ -80,9 +86,8 @@ def needs(feature, case):
     elif group == "rEEG":
         # Its own windows; filtered signals. Not step 5, even with NaN: the
         # reference's rEEG bypasses the epoch NaN threshold, and these inputs'
-        # NaN leave every 128 s window below NEURAL's 50 % (checked: 3c's
-        # windows on the reference's whole-recording filter, with NEURAL's
-        # rEEG code, match all 15 rEEG comparisons of each input).
+        # NaN leave every 128 s window below NEURAL's 50 % (all 15 rEEG
+        # comparisons of each input pass).
         return {"3c", "4"}
     else:  # amplitude, FD, connectivity_corr: filtered signals within the epochs
         result = {"3d", "4"}
@@ -326,7 +331,7 @@ def check(case, feature, level, out):
 
 
 # ---------------------------------------------------------------------------
-# rEEG with the reference package's feature filter (step 4, emulated)
+# The reference package's feature filter, written out independently
 # ---------------------------------------------------------------------------
 def reference_style_bandpass(x, rate, low, high):
     """The reference package's feature filter, written out (its
@@ -342,36 +347,22 @@ def reference_style_bandpass(x, rate, low, high):
     return y
 
 
+def assert_same_bits(new, expected):
+    """Equal bit for bit: the same dtype, shape and bytes (so also the sign of
+    zeros and the payload of NaN, which assert_array_equal does not tell apart)."""
+    new, expected = np.asarray(new), np.asarray(expected)
+    assert new.dtype == expected.dtype and new.shape == expected.shape
+    assert np.ascontiguousarray(new).tobytes() == np.ascontiguousarray(expected).tobytes(),         "%d of %d values differ in their bits" % (int((new.view(np.uint64) != expected.view(np.uint64)).sum()), new.size)
+
+
 @pytest.mark.parametrize("case", list(inputs.CASES))
-def test_reeg_matches_with_the_reference_filter(case, monkeypatch):
-    """On these inputs, rEEG differs from the reference package only by its
-    filter (step 4; a window that is at least half missing would also need
-    step 5, tests/test_reeg_windows.py): with each rEEG window's band filter replaced by the matching part of the
-    reference-style whole-recording filter (in memory), all 15 rEEG
-    comparisons of each input (5 features x summary, per channel and per
-    epoch) pass, the input with NaN included. Without it, they are expected
-    failures until step 4."""
+def test_the_filter_is_the_written_out_one(case):
+    """utils.bandpass_recording, which NEURAL's amplitude, FD, rEEG and
+    connectivity_corr use at the defaults (step 4), equals the written-out
+    definition bit for bit, on every channel of each input and the six bands of
+    the defaults. (Before step 4, this test emulated the filter for rEEG.)"""
     x, rate = inputs.make_input(case)
-    windows = generate_all_features.reeg_windows(len(x), rate, NEURAL_parameters.NEURAL_parameters())
-    filtered = {}
-
-    def emulated(window, Fs, F3db_lowpass, F3db_highpass, order, FILTER_REPLACE_ARTEFACTS="linear_interp"):
-        for c in range(len(inputs.CHANNELS)):
-            for start, stop in windows:
-                if stop - start == len(window) and np.array_equal(x[start:stop, c], window, equal_nan=True):
-                    key = (c, F3db_highpass, F3db_lowpass)
-                    if key not in filtered:
-                        filtered[key] = reference_style_bandpass(x[:, c], rate, F3db_highpass, F3db_lowpass)
-                    return filtered[key][start:stop].copy(), np.argwhere(np.isnan(window))
-        raise AssertionError("not one of the rEEG windows")
-
-    monkeypatch.setattr(utils, "filter_butterworth_withnans", emulated)
-    data = {"eeg_data": pd.DataFrame(x, columns=inputs.CHANNELS), "Fs": rate, "ch_labels": list(inputs.CHANNELS)}
-    features = [f for f in REFERENCE["results"][case] if f.startswith("rEEG")]
-    assert len(features) == 5
-    for feature in features:
-        with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
-            warnings.simplefilter("ignore")
-            out = generate_all_features.generate_all_features(copy.deepcopy(data), feat_set=[feature])
-        for level in LEVELS:
-            check(case, feature, level, out)
+    for channel in range(x.shape[1]):
+        for band in [(0.5, 4), (4, 7), (7, 13), (13, 30), (0.5, 30), (1, 20)]:
+            assert_same_bits(utils.bandpass_recording(x[:, channel], rate, *band),
+                             reference_style_bandpass(x[:, channel], rate, *band))

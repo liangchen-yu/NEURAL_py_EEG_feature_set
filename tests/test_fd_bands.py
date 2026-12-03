@@ -5,6 +5,10 @@ single [low, high] pair is one band; empty means one band and no filtering),
 filters every band from the original x, and takes the method from
 params.method ('higuchi' or 'katz').
 
+These tests use the original NEURAL's per-epoch filter (FILTER_RULE
+'original', fd_params), whose band handling they check; the default since step 4
+is the reference package's filter (tests/test_feature_filter.py).
+
 Synthetic signals only: seeded random noise plus two sines.
 """
 import sys
@@ -30,8 +34,10 @@ def signal(with_nans=False):
 
 
 def fd_params(**changes):
-    """NEURAL's default FD settings, with any changes given."""
+    """NEURAL's default FD settings with the original filter (FILTER_RULE
+    'original'), with any changes given."""
     params = NEURAL_parameters.NEURAL_parameters()["FD"]
+    params["FILTER_RULE"] = "original"
     params.update(changes)
     return params
 
@@ -49,16 +55,20 @@ def test_defaults_are_what_these_tests_assume():
 
 @pytest.mark.parametrize("with_nans", [False, True])
 def test_default_settings_unchanged(with_nans):
-    """Defaults: Higuchi (kmax = qmax) on x filtered to 0.5-30 Hz, exactly as
-    before the change (the regression tests check the same against NEURAL)."""
+    """Higuchi (kmax = qmax) on x filtered to 0.5-30 Hz: with the original
+    filter exactly as before the change (the regression tests check the same
+    against NEURAL); without settings, with the default filter since step 4
+    (x taken for the whole recording, utils.bandpass_recording)."""
     x = signal(with_nans)
     params = fd_params()
     expected = fd_features.fd_higuchi(
         band_filtered(x, 0.5, 30, params["FILTER_REPLACE_ARTEFACTS"]), params["qmax"]
     )
-    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD"), [expected])
-    np.testing.assert_array_equal(fd_features.main_fd(x, FS), [expected])
-    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", {}), [expected])
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", params), [expected])
+    default = fd_features.fd_higuchi(utils.bandpass_recording(x, FS, 0.5, 30), params["qmax"])
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD"), [default])
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS), [default])
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", {}), [default])
 
 
 def test_four_bands_give_four_values_each_as_its_own_band():

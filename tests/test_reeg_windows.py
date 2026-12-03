@@ -102,10 +102,13 @@ def test_windows_without_overlap_are_the_reference_package_s(rate, n, starts, va
 @contextlib.contextmanager
 def recorded_windows(monkeypatch):
     """main_rEEG replaced by a stand-in that records the first sample and
-    length of each window it is given, and returns the first sample."""
+    length of each window it is given, and returns the first sample. (With
+    the default filter since step 4 it also gets the window's filtered
+    samples, cut from the same place: the same length.)"""
     calls = []
 
-    def stand_in(x, Fs, feat_name, params=None):
+    def stand_in(x, Fs, feat_name, params=None, filtered=None):
+        assert filtered is None or all(len(band) == len(x) for band in filtered)
         calls.append((float(x[0]), len(x)))
         return np.array([x[0]])
 

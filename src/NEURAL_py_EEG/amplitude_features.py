@@ -92,7 +92,7 @@ def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
         params     - amplitude settings (dictionary); None or empty uses the
                      NEURAL defaults (NEURAL_parameters.group_settings). Reads
                      'freq_bands', 'FILTER_RULE' (NEURAL_parameters.filter_rule;
-                     none: 'original') and, with the original rule,
+                     none: 'reference') and, with the original rule,
                      'FILTER_REPLACE_ARTEFACTS'
         filtered   - with params['FILTER_RULE'] = 'reference' only: the band
                      filtered samples of this epoch, one array per band of

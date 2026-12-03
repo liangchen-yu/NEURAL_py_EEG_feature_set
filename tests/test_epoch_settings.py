@@ -180,6 +180,7 @@ def test_main_rEEG_checks_its_overlap(value, monkeypatch):
     group["overlap"] = value
     monkeypatch.setattr(utils, "gen_epoch_window", None)
     monkeypatch.setattr(utils, "filter_butterworth_withnans", None)
+    monkeypatch.setattr(utils, "bandpass_recording", None)  # the default filter since step 4
     with pytest.raises(ValueError) as error:
         rEEG.main_rEEG(np.zeros(8192), 64, "rEEG_median", group)
     assert str(error.value) == message("overlap", "rEEG") + repr(value)

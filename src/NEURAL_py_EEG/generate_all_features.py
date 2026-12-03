@@ -388,13 +388,16 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          (NEURAL_parameters.group_settings).
                          params['FILTER_RULE'] sets the band-pass filter of the
                          amplitude, FD and rEEG features and connectivity_corr:
-                         'original' (default for now: each epoch, or rEEG window,
-                         filtered on its own, as the original NEURAL) or 'reference'
-                         (as neural_eeg_features 0.6.1: each channel's whole recording,
-                         as given here after empty channels are dropped, filtered once
-                         per band and call (RecordingFilters, utils.bandpass_recording),
-                         the epochs then cut from it by the same code as the raw
-                         epochs; FILTER_REPLACE_ARTEFACTS has no effect). With
+                         'reference' (default, as neural_eeg_features 0.6.1: each
+                         channel's whole recording, as given here after empty channels
+                         are dropped, filtered once per band and call (RecordingFilters,
+                         utils.bandpass_recording), the epochs then cut from it by the
+                         same code as the raw epochs; FILTER_REPLACE_ARTEFACTS has no
+                         effect) or 'original' (each epoch, or rEEG window, filtered on
+                         its own, as the original NEURAL). With 'reference' an epoch's
+                         values depend on the whole recording: the taper scales the
+                         first and last 2.5 % of it, and a gap (NaN, filtered as 0)
+                         changes the samples near it, also in other epochs. With
                          'reference', for the features that filter and before any
                          is computed: each band must have a lower edge above 0 Hz and
                          an upper one below the Nyquist frequency, the recording more

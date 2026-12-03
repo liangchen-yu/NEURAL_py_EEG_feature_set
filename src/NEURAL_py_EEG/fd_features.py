@@ -134,7 +134,7 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
         params     - FD settings (dictionary); None or empty uses the NEURAL
                      defaults (NEURAL_parameters.group_settings). Reads
                      'freq_bands', 'FILTER_RULE' (NEURAL_parameters.filter_rule;
-                     none: 'original'), with the original rule
+                     none: 'reference'), with the original rule
                      'FILTER_REPLACE_ARTEFACTS', 'qmax' (kmax, read only for
                      fd_higuchi) and, for 'FD', 'method'
         filtered   - with params['FILTER_RULE'] = 'reference' only: the band

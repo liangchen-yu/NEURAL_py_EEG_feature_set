@@ -544,7 +544,7 @@ def connectivity_corr(
     Pearson correlation of the squared Hilbert envelopes of each pair, per
     band, without the samples that are NaN in either channel; the median
     over the pairs. The band filter: params_st['FILTER_RULE'] (none:
-    'original'). 'reference': that of neural_eeg_features 0.6.1
+    'reference'). 'reference': that of neural_eeg_features 0.6.1
     (utils.bandpass_recording): filtered, the band filtered samples of this
     epoch, [band][channel] arrays cut from the filtered whole recordings
     (generate_all_features gives them); None: each row of x is taken for the
@@ -807,7 +807,7 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
                      removed (ValueError)
         params  - parameters (as dictionary)
                      see NEURAL_parameters() for examples. 'FILTER_RULE'
-                     (NEURAL_parameters.filter_rule; none: 'original') sets the
+                     (NEURAL_parameters.filter_rule; none: 'reference') sets the
                      band filter of 'connectivity_corr' (the other features
                      do not filter)
         filtered   - for 'connectivity_corr' with params['FILTER_RULE'] =
