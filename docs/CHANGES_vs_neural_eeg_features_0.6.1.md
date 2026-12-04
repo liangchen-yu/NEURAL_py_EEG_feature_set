@@ -795,10 +795,11 @@ connectivity (3f) markers were not emulated: NEURAL had no FFT padding at this
 commit. (3e confirmed its own, section 9, and one comparison on the input with NaN
 turned out not to need step 5, `STEP_5_HIDDEN`.)
 
-**Strictness.** Each comparison first requires NEURAL's columns to be exactly
-the reference's bands (no extra, no missing band), then compares the values.
-An expected failure accepts only `AssertionError`, so any error from
-`generate_all_features` or from the test itself fails the test. The one
+**Strictness (at this commit; stricter since the audit, see the next paragraph).** Each
+comparison first required NEURAL's columns to be exactly the reference's bands (no extra, no
+missing band), then compared the values. An expected failure accepted `AssertionError`, so an
+error of another type from `generate_all_features` or from the test itself failed the test; an
+`AssertionError` raised inside NEURAL, though, was accepted. The one
 exception is listed in `KNOWN_FAILURES`, and it is matched exactly. On the input
 with NaN, `connectivity_coh_mean` fails: `ValueError: Feature function not
 found: connectivity_coh_mean`, caused in `gen_cross_spectrum` by `ValueError:
@@ -806,8 +807,8 @@ operands could not be broadcast together with shapes (7,257) (8,257)`. The
 NaN samples are removed separately from the two channels of a pair, which
 leaves them different numbers of windows. It is raised as
 `KnownExtractorFailure`. Only its own two comparisons (summary, per epoch)
-expect it. They expect either it or a mismatch (`AssertionError`) until their
-remaining changes (since section 11, step 5) are made. Between 3d (section 8) and 3f, with 16 s
+expect it. They expected either it or a mismatch (`AssertionError`) until their
+remaining changes (since section 11, step 5) are made (since the audit: only it). Between 3d (section 8) and 3f, with 16 s
 epochs and 8 s windows, the crash did not occur (the numbers of windows were 1 and 2, which numpy
 broadcasts; since section 10 the pair was NaN) and the values differed: a mismatch, without a
 change to the test. With the 4 s windows of section 11 it occurs again (11 and 13 windows). Any
@@ -816,6 +817,46 @@ other exception on that input is still an error. Checked by injection: an unrela
 emulated, exactly the 12 `spectral_power` and `spectral_relative_power`
 comparisons pass; and with a 2-3 Hz spectral band added as well, those 12
 fail.
+
+**Strictness since the audit (3 December 2026, before step 5).** An independent audit showed
+that an expected failure accepted an `AssertionError` raised inside NEURAL, that a level lost
+from the fixture left one comparison fewer without any test failing, and that extra bands,
+columns or rows in NEURAL's outputs went unnoticed. Now (tests only, no output change):
+- Each comparison first checks every table returned for the feature (`check_tables`): its
+  columns, with the band labels written out in the test (not taken from `band_edge_label`); one
+  summary row; one row per ordinary epoch (72, 29 and 45 on the three inputs); the per-epoch
+  values of a single-channel feature as channels x epochs x bands (none for connectivity and
+  IBI); `feat_st` holding this feature only and equal to `feats_median_all`; `feats_median_ch`
+  the median over the channels of the per-epoch values; and each summary the median of the
+  values it comes from. A layout error is a plain failure, never an expected one.
+- An expected failure accepts only `ReferenceMismatch`, a difference in the values, and only
+  the frozen one (`EXPECTED_MISMATCHES`: per comparison, the values compared, those finite here
+  and NaN in the reference package, those NaN here and finite there, and those outside the
+  tolerance), with NEURAL's own values frozen as well (`MISMATCH_VALUES`, in
+  `tests/neural_eeg_features_mismatch_values.json`: each of the 491 values that differ from the
+  reference package's, at its place; the others equal the reference package's). They are
+  compared within the tolerance (rtol 1e-9, atol 1e-12, NaN in the same places), so that
+  another platform does not trip them. Any other mismatch is `ChangedMismatch`, a failure. The
+  smallest difference counted is 42,903 times the tolerance and the largest not counted 3.7e-6
+  of it, so the counts do not depend on the platform.
+- The known coherence failure is matched with its window counts (`(11,2049) (13,2049)`), and
+  its two comparisons accept only it.
+- Any other error of `generate_all_features`, an `AssertionError` raised inside it included,
+  becomes `ExtractorError`, a failure.
+- The 170 comparisons, and which 45 of them are expected failures (37 for step 5, 8 for step
+  6), are written out in the test, independently of the fixture.
+
+Checked by planting faults in memory, one at a time, 19 in all: an assertion inside the
+spectral or the amplitude code on epochs with NaN; a level lost from the fixture, or one added;
+an extra band in the per-epoch values; an extra column or a second summary row; `feat_st` or
+`feats_median_ch` replaced; the rEEG per-epoch values padded; extra BSI columns; a changed
+column-label function; amplitude values changed by 1e-6 only in epochs with NaN; the known
+coherence failure replaced by an assertion, removed, or with other window counts; a value that
+already differed replaced by another, with the tables kept consistent and the counts unchanged
+(one per-epoch BSI value set to 1e12; `spectral_power` doubled in the channel-epochs with
+NaN). Before, 16 of them made no test fail, and the other 3 were noticed only where they reached a comparison
+expected to pass (1 of 18, 1 of 12 and 15 of 145 affected comparisons). Now each one fails
+every comparison whose values it changes, or the tests of the frozen comparisons.
 
 At this commit 170 comparisons are expected failures and none passes; since 3d
 the 12 of `spectral_power` and `spectral_relative_power` pass and 158 are
@@ -1970,6 +2011,11 @@ Open, to be confirmed:
   and BSI and correlation when a gap fills an epoch in one channel or when a pair has no shared
   samples (section 8). We won't release or use the branch for analysis until step 5. How BSI
   treats missing samples is open until step 5.
+- Release gate (the fork's own plan): the app may switch to this branch only after step 5 is
+  committed and reviewed and an end-to-end test (synthetic EDF -> app -> feature CSV) passes in
+  the app's CI. Direct use of the library stays documented with its remaining caveats (flat
+  channels and zero power, channel selection and pair labels, input validation) until those are
+  fixed.
 - rEEG placement: rEEG values are placed in `feats_median_ch` and
   `feats_per_epochs` by start time. Each rEEG window goes in the row of the
   ordinary epoch that starts with it (else the last complete one starting

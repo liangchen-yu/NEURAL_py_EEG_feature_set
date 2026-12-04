@@ -429,6 +429,15 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     runs). `connectivity_corr` needs more memory: a peak of 434 MB for 60 min of 8 channels
     (88 MB before).
   - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 12.
+- **Stricter comparisons with the reference package** (tests only; no output change): in
+  `tests/test_neural_eeg_features_defaults.py` an expected failure accepts only the frozen
+  mismatch of its values (`EXPECTED_MISMATCHES`, with NEURAL's differing values frozen in
+  `tests/neural_eeg_features_mismatch_values.json`) or the exactly matched known coherence failure;
+  any other error of `generate_all_features`, an `AssertionError` raised inside it included,
+  fails. Every returned table is checked first (columns with written-out labels, rows,
+  dimensions, the summaries agreeing with each other), and the 170 comparisons and the 45
+  expected failures are written out, so a level lost from the fixture fails a test. Details in
+  `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 6 ("Strictness since the audit").
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit
