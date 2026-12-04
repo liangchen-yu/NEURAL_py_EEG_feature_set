@@ -107,7 +107,9 @@ def test_complete_epochs_section_drops_only_the_padded_epoch(case, raw_reference
     complete epochs only) must hold, for every feature, exactly the values
     of the earlier references on the complete epochs: the per-epoch values
     of the first n epochs unchanged, the original's final NaN-padded epoch
-    (n + 1) dropped. Its summaries must be the medians of those epochs."""
+    (n + 1) dropped. Its summaries must be the medians of those epochs: both
+    feat_st and feats_median_all, each with its own convention, and
+    feats_median_ch the median over the channels of each epoch."""
     import numpy as np
     from NEURAL_py_EEG import generate_all_features
 
@@ -126,14 +128,22 @@ def test_complete_epochs_section_drops_only_the_padded_epoch(case, raw_reference
         assert np.array_equal(median_ch, old_median_ch[:n], equal_nan=True), feature
         if neural_outputs.feature_group(feature) == "connectivity":
             per_epoch = median_ch  # the per-epoch values of a connectivity feature
-            expected = np.nanmedian(per_epoch, axis=0)
+            expected = expected_all = np.nanmedian(per_epoch, axis=0)
         else:
             per_epoch = neural_outputs.to_array(new["feats_per_epochs"])  # [channel][epoch][band]
             old_per_epoch = neural_outputs.to_array(old["feats_per_epochs"])
             assert per_epoch.shape[1] == n and old_per_epoch.shape[1] == n + 1, feature
             assert np.array_equal(per_epoch, old_per_epoch[:, :n, :], equal_nan=True), feature
-            expected = np.nanmedian(np.nanmedian(per_epoch, axis=1), axis=0)
+            per_channel = np.nanmedian(per_epoch, axis=1)
+            expected = np.nanmedian(per_channel, axis=0)
+            # the original's conventions for the two tables: the median over the channels (np.median, NaN if a
+            # channel is NaN) of the per-channel medians, and of the per-epoch values
+            expected_all = np.median(per_channel, axis=0)
+            assert np.array_equal(median_ch, np.median(per_epoch, axis=0), equal_nan=True), feature
         assert np.array_equal(neural_outputs.to_array(new["feat_st"]), expected, equal_nan=True), feature
+        median_all = neural_outputs.to_array(new["feats_median_all"])
+        assert median_all.shape == (len(new["columns"]),), feature
+        assert np.array_equal(median_all, expected_all, equal_nan=True), feature
 
 
 def test_band_bins_section_differs_only_in_epochs_with_nan(raw_reference, run_preprocessing):
@@ -201,6 +211,8 @@ def test_preprocessed_eeg_matches(case, run_preprocessing, reference):
     expected = reference[case]["preprocessed"]
     for key in ("Fs", "ch_labels", "n_samples"):
         assert summary[key] == expected[key]
+    # the data's own columns, not only the label list: exactly the stored channels, in order
+    assert list(summary["channels"]) == list(expected["channels"]) == summary["ch_labels"]
     for channel, values in summary["channels"].items():
         old = expected["channels"][channel]
         assert values["nan_count"] == old["nan_count"], channel
@@ -209,16 +221,25 @@ def test_preprocessed_eeg_matches(case, run_preprocessing, reference):
             neural_outputs.compare(values[key], old[key], case, "preprocessed EEG", f"{channel} {key}")
 
 
+def stored_columns(reference, features):
+    """Each feature's column names as stored with the reference values (made
+    by the original NEURAL), for neural_outputs.check_outputs: the whole
+    outputs are checked against them before they are split per feature."""
+    return {feature: reference["features"][feature]["columns"] for feature in features}
+
+
 @pytest.mark.parametrize("group", neural_outputs.GROUPS)
 @pytest.mark.parametrize("case", CASES)
 def test_feature_group_matches(case, group, run_preprocessing, reference):
-    """Each feature of one group, computed on its own: every output matches,
-    including the per-channel values."""
+    """Each feature of one group, computed on its own: the whole outputs have
+    exactly the stored columns and rows (neural_outputs.check_outputs), and
+    every output matches, including the per-channel values."""
     data = run_preprocessing(case)[0]
     features = [f for f in neural_outputs.non_ibi_features() if neural_outputs.feature_group(f) == group]
     assert features
     for feature in features:
-        new = neural_outputs.compute_features(data, [feature], neural_outputs.original_settings())[feature]
+        new = neural_outputs.compute_features(data, [feature], neural_outputs.original_settings(),
+                                              stored_columns(reference[case], [feature]))[feature]
         if group != "connectivity":
             assert "feats_per_epochs" in new
         neural_outputs.compare_feature(new, reference[case]["features"][feature], case, group, feature)
@@ -228,8 +249,10 @@ def test_feature_group_matches(case, group, run_preprocessing, reference):
 def test_all_features_in_one_call_match(case, run_preprocessing, reference):
     """All 19 non-IBI features in one generate_all_features call (the usual way)."""
     data = run_preprocessing(case)[0]
-    results = neural_outputs.compute_features(data, neural_outputs.non_ibi_features(),
-                                              neural_outputs.original_settings())
+    features = neural_outputs.non_ibi_features()
+    results = neural_outputs.compute_features(data, features, neural_outputs.original_settings(),
+                                              stored_columns(reference[case], features))
+    assert list(results) == features
     for feature, new in results.items():
         neural_outputs.compare_feature(new, reference[case]["features"][feature], case,
                                        "all 19 in one call", feature)

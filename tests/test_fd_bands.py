@@ -9,6 +9,11 @@ These tests use the original NEURAL's per-epoch filter (FILTER_RULE
 'original', fd_params), whose band handling they check; the default since step 4
 is the reference package's filter (tests/test_feature_filter.py).
 
+The tests of main_fd check its wiring (which kernel, with which samples)
+against fd_higuchi and fd_katz themselves; the kernels' values are checked
+against frozen values of the reference package
+(test_the_kernels_give_the_reference_package_s_values).
+
 Synthetic signals only: seeded random noise plus two sines.
 """
 import sys
@@ -44,6 +49,23 @@ def fd_params(**changes):
 
 def band_filtered(x, low, high, replace):
     return utils.filter_butterworth_withnans(x.copy(), FS, high, low, 5, replace)[0]
+
+
+# fd_katz and fd_higuchi of signal() (unfiltered) and of its first 300
+# samples, as the reference package neural_eeg_features 0.6.1 computes them
+# (fractal.katz_fd, fractal.higuchi_fd with k_max 6 and 10; recorded with its
+# numba JIT on and off, the same values). The other tests here check which
+# kernel main_fd calls, with which samples; these check the kernels' values.
+FROZEN_KATZ = {None: 1.0758775903750613, 300: 1.1072018581184344}
+FROZEN_HIGUCHI = {(None, 6): 1.8107117726334552, (None, 10): 1.7501171506177098, (300, 6): 1.8058326879219133}
+
+
+def test_the_kernels_give_the_reference_package_s_values():
+    x = signal()
+    for length, expected in FROZEN_KATZ.items():
+        np.testing.assert_allclose(fd_features.fd_katz(x[:length]), expected, rtol=1e-12, atol=0)
+    for (length, kmax), expected in FROZEN_HIGUCHI.items():
+        np.testing.assert_allclose(fd_features.fd_higuchi(x[:length], kmax), expected, rtol=1e-12, atol=0)
 
 
 def test_defaults_are_what_these_tests_assume():

@@ -837,8 +837,10 @@ columns or rows in NEURAL's outputs went unnoticed. Now (tests only, no output c
   reference package's, at its place; the others equal the reference package's). They are
   compared within the tolerance (rtol 1e-9, atol 1e-12, NaN in the same places), so that
   another platform does not trip them. Any other mismatch is `ChangedMismatch`, a failure. The
-  smallest difference counted is 42,903 times the tolerance and the largest not counted 3.7e-6
-  of it, so the counts do not depend on the platform.
+  smallest difference counted is over 30,000 times the tolerance (36,192 times, for
+  `spectral_entropy` per channel, in the environment where it was measured; the exact ratio
+  depends a little on the environment) and the largest not counted under 1e-5 of it (3.7e-6),
+  so the counts do not depend on the platform.
 - The known coherence failure is matched with its window counts (`(11,2049) (13,2049)`), and
   its two comparisons accept only it.
 - Any other error of `generate_all_features`, an `AssertionError` raised inside it included,

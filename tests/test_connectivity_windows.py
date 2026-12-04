@@ -203,8 +203,33 @@ def written_out(x1, x2, rate, size, hop, n_fft, alpha=0.05):
     coherence = np.abs((X * Y.conj()).mean(axis=0)) ** 2 / (pxx * pyy)
     coherence[coherence < 1 - alpha ** (1 / (count - 1))] = 0
     bsi = np.abs(pxx - pyy) / (pxx + pyy)
-    bins = [spectral_features.band_bins(low, high, n_fft, rate) for low, high in BANDS]
+    bins = [written_out_bins(low, high, n_fft, rate) for low, high in BANDS]
     return [bsi[b].mean() for b in bins], [coherence[b].mean() for b in bins], count
+
+
+def written_out_bins(low, high, n_fft, rate):
+    """The bins of a band, written out (not spectral_features.band_bins): those
+    whose frequency k * rate / n_fft lies in [low, high], both edges included.
+    No edge may be within 1e-9 Hz of a bin unless exactly on it, so that
+    rounding cannot decide."""
+    frequencies = np.arange(n_fft // 2 + 1) * rate / n_fft
+    for edge in (low, high):
+        gap = np.abs(frequencies - edge).min()
+        assert gap == 0 or gap > 1e-9, "edge %g Hz within %g Hz of a bin" % (edge, gap)
+    return np.flatnonzero((frequencies >= low) & (frequencies <= high))
+
+
+def test_the_written_out_bins():
+    """At 64 Hz with a 4096-point FFT (1/64 Hz per bin) the default bands are
+    bins 32-256, 256-448, 448-832 and 832-1920, both ends included; and the
+    production bins (spectral_features.band_bins) are the written-out ones for
+    every row of test_against_the_definitions."""
+    assert [(b[0], b[-1], len(b)) for b in (written_out_bins(low, high, 4096, 64) for low, high in BANDS)] == [
+        (32, 256, 225), (256, 448, 193), (448, 832, 385), (832, 1920, 1089)]
+    for rate, n_fft in ((64, 4096), (63.93, 4096), (99.9, 4096), (64, 256), (64, 1001)):
+        for low, high in BANDS:
+            np.testing.assert_array_equal(spectral_features.band_bins(low, high, n_fft, rate),
+                                          written_out_bins(low, high, n_fft, rate))
 
 
 @pytest.mark.parametrize("rate, size, hop, n_fft", [(64, 256, 64, 4096), (63.93, 255, 63, 4096), (99.9, 399, 99, 4096),

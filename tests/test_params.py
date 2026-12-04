@@ -222,6 +222,38 @@ def change(**settings):
     return params
 
 
+def written_out_label(edge):
+    """A band edge in a column name, written out here (not
+    generate_all_features.band_edge_label, whose labels test_band_edge_label
+    checks against literals): 0.5 as '05', a whole number as an integer, any
+    other value with 'p' for the decimal point."""
+    edge = float(edge)
+    if edge == 0.5:
+        return "05"
+    return str(int(edge)) if edge == int(edge) else repr(edge).replace(".", "p")
+
+
+def written_out_names(feature, params):
+    """A feature's column names from its bands in params: spectral_edge_frequency
+    the spectral total band; a flat [low, high, ...] is one band; else one per
+    row."""
+    group = feature.split("_")[0]
+    bands = (params["spectral"]["total_freq_bands"] if feature == "spectral_edge_frequency"
+             else params[group]["freq_bands"])
+    rows = [bands[:2]] if np.ndim(bands) == 1 else bands
+    return ["%s__%s_%s" % (feature, written_out_label(low), written_out_label(high)) for low, high in
+            (row[:2] for row in rows)]
+
+
+def test_written_out_names():
+    assert written_out_names("spectral_power", NEURAL_parameters.NEURAL_parameters()) == [
+        "spectral_power__05_4", "spectral_power__4_7", "spectral_power__7_13", "spectral_power__13_30"]
+    assert written_out_names("spectral_edge_frequency", NEURAL_parameters.NEURAL_parameters()) == [
+        "spectral_edge_frequency__05_30"]
+    assert written_out_names("FD", change(**{"FD.freq_bands": [1, 20]})) == ["FD__1_20"]
+    assert written_out_names("rEEG_CV", change(**{"rEEG.freq_bands": [[0.25, 4.1]]})) == ["rEEG_CV__0p25_4p1"]
+
+
 TWO_BANDS = [[0.5, 4], [4, 30]]
 # (feature, settings, data): each setting changes the feature's values
 SETTINGS_CASES = [
@@ -297,7 +329,7 @@ def test_setting_reaches_the_feature(feature, settings, data):
     # The values follow the setting, exactly as the feature function computes them with it ...
     np.testing.assert_array_equal(new, expected)
     names = out[1]
-    assert names == generate_all_features.get_feature_names(params, [feature])
+    assert names == written_out_names(feature, params)
     # ... and differ from those with the defaults (with the original filter where
     # the case sets it, as FILTER_REPLACE_ARTEFACTS acts only with it).
     default = run([feature], change(FILTER_RULE="original") if settings.get("FILTER_RULE") == "original"
@@ -385,8 +417,21 @@ def test_an_epoch_with_one_of_two_channels_missing_is_skipped(feature):
     skipped = [10]  # the epoch starting at 40 s
     assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == skipped
     assert np.isfinite(np.delete(values, skipped, axis=0)).all()
-    with pytest.raises(ValueError, match="Feature function not found: " + feature):
+    with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
         run([feature], None, with_gap(["F3_C3"] + pair, "C3_O1", 40, 16))
+    # the failure behind it, exactly (not any error wrapped in the same message): BSI finds no window
+    # in the empty channel; corr has no sample left in the pair for the Hilbert transform
+    expected = {"connectivity_BSI": (IndexError, "index 0 is out of bounds for axis 0 with size 0", "gen_STFT"),
+                "connectivity_corr": (ValueError, "N must be positive.", "hilbert")}[feature]
+    assert_cause(raised.value, *expected)
+
+
+def assert_cause(error, kind, message, function):
+    """error's cause (the error it was raised while handling) is exactly of
+    kind, with message in its text, raised in function."""
+    cause = error.__context__
+    assert type(cause) is kind and message in str(cause), repr(cause)
+    assert function in [frame.name for frame in traceback.extract_tb(cause.__traceback__)], repr(cause)
 
 
 @pytest.mark.parametrize("channel", ["C3_O1", "C4_O2"])

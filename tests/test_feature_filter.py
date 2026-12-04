@@ -277,25 +277,41 @@ def test_the_design_is_cached_and_copied():
     np.testing.assert_array_equal(b, utils.bandpass_sos(64.0, 1.0, 20.0))
 
 
+# The largest |value| of a whole filtered signal, as a multiple of the largest
+# recorded one (every 97th or 9th sample): at most 1.80 for the recorded
+# channels and bands (1.19 for the short arrays). A bound on the samples
+# between the recorded ones.
+PEAK_BOUND = 2.5
+
+
+def check_filtered(y, x, recorded, step, what):
+    """The recorded samples (every step-th) within 1e-9 of the largest
+    recorded value: a tolerance from the reference package's values, not from
+    y's. The whole of y separately: NaN exactly where x is NaN, and no value
+    above PEAK_BOUND times the largest recorded one."""
+    recorded_peak = float(np.nanmax(np.abs(neural_outputs.to_array(recorded))))
+    within(y[::step], recorded, what, "bandpass", scale=1e-9 * recorded_peak)
+    np.testing.assert_array_equal(np.isnan(y), np.isnan(x), err_msg=what)
+    assert np.nanmax(np.abs(y)) <= PEAK_BOUND * recorded_peak, "%s: largest value %g, recorded %g" % (
+        what, np.nanmax(np.abs(y)), recorded_peak)
+
+
 @pytest.mark.parametrize("name", list(recorder.BANDPASS_CHANNELS))
 def test_filtered_samples_are_the_reference_packages(name):
-    """Every 97th sample of the filtered channel within 1e-9 of the channel's
-    largest value (NaN in the same places)."""
+    """Every 97th sample of the filtered channel within 1e-9 of the largest
+    recorded value (NaN in the same places); every sample bounded."""
     x, rate, bands = recorder.channel(name)
     for band in bands:
         recorded = RECORDED["bandpass"]["channels"][name]["%g-%g" % tuple(band)]
-        y = utils.bandpass_recording(x, rate, *band)
-        within(y[::RECORDED["bandpass"]["step"]], recorded, "%s %s" % (name, band), "bandpass",
-               scale=1e-9 * np.nanmax(np.abs(y)))
+        check_filtered(utils.bandpass_recording(x, rate, *band), x, recorded, RECORDED["bandpass"]["step"],
+                       "%s %s" % (name, band))
 
 
 @pytest.mark.parametrize("rate", recorder.SHORT_RATES)
 def test_filtered_short_arrays_with_nan_are_the_reference_packages(rate):
     x = recorder.short_array()
-    y = utils.bandpass_recording(x, rate, 1, 20)
-    within(y[::RECORDED["bandpass"]["short_step"]], RECORDED["bandpass"]["short"]["%g" % rate],
-           "short array at %g Hz" % rate, "bandpass", scale=1e-9 * np.nanmax(np.abs(y)))
-    np.testing.assert_array_equal(np.isnan(y), np.isnan(x))
+    check_filtered(utils.bandpass_recording(x, rate, 1, 20), x, RECORDED["bandpass"]["short"]["%g" % rate],
+                   RECORDED["bandpass"]["short_step"], "short array at %g Hz" % rate)
 
 
 def test_the_written_out_definition_is_the_same_bit_for_bit():
@@ -339,8 +355,14 @@ def test_filter_bands():
 def by_hand(feature, x, rate, params):
     """Per-epoch values from the filtered whole recording of each channel
     (utils.bandpass_recording), cut into the epochs (or rEEG windows) by
-    position, with the feature's own function: [channel][epoch][band], or
-    [epoch][band] for connectivity_corr."""
+    position: [channel][epoch][band], or [epoch][band] for connectivity_corr.
+    amplitude_skew and connectivity_corr are written out (scipy.stats.skew
+    without bias, absolute; Pearson's r of the squared Hilbert envelopes); the
+    others use the feature's own function, so for them this checks the wiring
+    only (whole recording, then epochs). Their values are checked against the
+    reference package in test_matches_the_reference_package_at_other_rates
+    and tests/test_neural_eeg_features_defaults.py, and FD's kernels against
+    frozen values in tests/test_fd_bands.py."""
     group = feature.split("_")[0]
     bands = utils.filter_bands(params[group]["freq_bands"])
     filtered = [[utils.bandpass_recording(x[:, c], rate, *band) for band in bands] for c in range(x.shape[1])]
@@ -379,6 +401,8 @@ def by_hand(feature, x, rate, params):
                 y = filtered[c][b][start:start + length]
                 if group == "FD":
                     result[c, e, b] = fd_features.fd_higuchi(y, params["FD"]["qmax"])
+                elif feature == "amplitude_skew":
+                    result[c, e, b] = abs(stats.skew(y[~np.isnan(y)], bias=False))
                 else:
                     result[c, e, b] = getattr(amplitude_features, feature)(y[~np.isnan(y)])
     return result
@@ -433,14 +457,44 @@ def test_the_original_rule_never_uses_the_new_filter(params, filter_calls):
     assert filter_calls == []
 
 
+# What each kind of row index does in test_filtered_epochs_are_cut_like_the_raw_ones
+# (the same with pandas 2.3.3 and 3): None, every feature is computed; else the
+# error both rules stop with, and the NEURAL function it is raised in (integers
+# that do not start at 0 are taken as labels, as pandas < 3 did, and the first
+# epoch's labels are not there).
+EXPECTED_INDEX_OUTCOMES = {
+    "default 0, 1, 2, ...": None,
+    "datetime": None,
+    "text": None,
+    "integers in reverse order": None,
+    "integers from 1000": {"error": "KeyError", "in_neural_function": "overlap_epochs"},
+}
+
+
+def index_outcome(compute):
+    """edge_cases.outcome, except that an AssertionError is raised (an
+    assertion is a failed check, never an outcome to compare)."""
+    try:
+        return compute()
+    except AssertionError:
+        raise
+    except Exception as error:  # noqa: BLE001 - recorded as edge_cases.outcome records it
+        def again():
+            raise error  # with its own traceback: the NEURAL function it came from
+
+        return edge_cases.outcome(again)
+
+
 @pytest.mark.parametrize("kind", edge_cases.INDEX_KINDS)
 def test_filtered_epochs_are_cut_like_the_raw_ones(kind, monkeypatch):
     """With the filter replaced by the identity, every feature function gets
     as filtered samples exactly its raw epoch (or rEEG window), for every kind
     of row index: datetime and text pick by position, integers by label (as
-    pandas < 3 did), and where the raw epochs fail, the run fails the same way.
-    Every comparison is recorded (not asserted inside the run, where an error
-    would only become the run's outcome) and every one must be equal."""
+    pandas < 3 did), and where the raw epochs fail, the run fails the same way,
+    as pinned in EXPECTED_INDEX_OUTCOMES. Every comparison is recorded (not
+    asserted inside the run, where an error would only become the run's
+    outcome) and every one must be equal; an AssertionError in the run is
+    raised."""
     monkeypatch.setattr(utils, "bandpass_recording", lambda x, Fs, low, high: np.array(x, dtype=float))
     compared = []  # (feature, band, equal) for every band of every call with filtered samples
 
@@ -469,18 +523,21 @@ def test_filtered_epochs_are_cut_like_the_raw_ones(kind, monkeypatch):
     x[50 * 64:52 * 64, 0] = np.nan
     frame = edge_cases.with_index(pd.DataFrame(x, columns=inputs.CHANNELS), kind, 64)
     features = ["amplitude_skew", "FD", "rEEG_median", "connectivity_corr"]
-    reference = edge_cases.outcome(lambda: [summary(run([f], settings(), data=data_of(None, frame=frame)), f)
-                                            for f in features])
+    reference = index_outcome(lambda: [summary(run([f], settings(), data=data_of(None, frame=frame)), f)
+                                       for f in features])
     monkeypatch.setattr(utils, "bandpass_recording", None)  # the original rule must not use it
-    original = edge_cases.outcome(lambda: [summary(run([f], settings("original"), data=data_of(None, frame=frame)),
-                                                   f) for f in features])
+    original = index_outcome(lambda: [summary(run([f], settings("original"), data=data_of(None, frame=frame)), f)
+                                      for f in features])
     unequal = [(feature, band) for feature, band, equal in compared if not equal]
     assert unequal == [], "filtered samples that are not the raw epoch: %d of %d, e.g. %s" % (
         len(unequal), len(compared), unequal[:3])
-    if isinstance(original, dict):  # the raw epochs fail with this index (pandas < 3 rules): so must these
-        assert isinstance(reference, dict) and reference["error"] == original["error"], (reference, original)
+    expected = EXPECTED_INDEX_OUTCOMES[kind]
+    if expected is not None:  # the raw epochs fail with this index (pandas < 3 rules): so must these
+        assert original == reference == expected, (reference, original)
+        assert compared == []
     else:
-        assert not isinstance(reference, dict), reference
+        assert not isinstance(reference, dict) and not isinstance(original, dict), (reference, original)
+        assert len(reference) == len(original) == len(features)
         assert set(feature for feature, band, equal in compared) == set(features)
         # every band of every epoch (140 s: 32 epochs, none skipped): 8 channels x 32 epochs x 4 bands
         # (amplitude) or 1 band (FD), 8 channels x 1 rEEG window, 32 epochs x 4 bands (connectivity_corr)
@@ -786,17 +843,31 @@ def recorded_rates():
     return get
 
 
+# The ordinary 16 s epochs, every 4 s, of each recorded input (200 s), as the
+# reference package counted them (its epoch_count): one row each in every
+# per-epoch table.
+ORDINARY_EPOCHS_AT = {"63.93 Hz": 46, "127.99 Hz": 46, "100 Hz": 47}
+# The row of each rEEG window (128 s, every 64 s; two per input): that of the
+# last ordinary epoch starting at or before it (windows at 0 s and 63.57, 63.75
+# and 64 s; ordinary epochs every 4.0044, 4.0003 and 4 s).
+REEG_ROWS_AT = {"63.93 Hz": [0, 15], "127.99 Hz": [0, 15], "100 Hz": [0, 16]}
+
+
 @pytest.mark.parametrize("feature", FILTERED)
 @pytest.mark.parametrize("name", list(recorder.INPUTS))
 def test_matches_the_reference_package_at_other_rates(name, feature, recorded_rates):
-    """Summary, per channel and the recorded epochs (every rEEG window, in
-    the rows of the ordinary epochs starting with them: at 63.93 Hz a window
-    of 8128 samples, not 8183)."""
+    """Every returned table first (defaults.check_tables: exactly the
+    reference's bands as columns, one summary row, one row per ordinary epoch,
+    the cube's dimensions, the summaries agreeing with their tables); then the
+    summary, per channel and the recorded epochs (every rEEG window, in the
+    rows of the ordinary epochs starting with them: at 63.93 Hz a window of
+    8128 samples, not 8183)."""
     entry = RECORDED["features"][name]["values"][feature]
     out = recorded_rates(name, feature)
     rate = recorder.INPUTS[name][0]
     columns = defaults.column_names(feature, entry)
-    assert out[1] == columns
+    assert RECORDED["features"][name]["values"]["FD"]["epochs"]["epoch_count"] == ORDINARY_EPOCHS_AT[name]
+    defaults.check_tables(out, feature, columns, recorder.make_input(name)[0].shape[1], ORDINARY_EPOCHS_AT[name])
     bands = list(entry["bands"])
     within(summary(out, feature), [entry["summary"][b] for b in bands], "%s %s summary" % (name, feature), feature)
     epochs = entry["epochs"]
@@ -814,7 +885,11 @@ def test_matches_the_reference_package_at_other_rates(name, feature, recorded_ra
         windows = G.reeg_windows(len(recorder.make_input(name)[0]), rate, P.NEURAL_parameters())
         np.testing.assert_allclose([start / rate for start, stop in windows], epochs["start_seconds"], rtol=0,
                                    atol=1e-9)
-        rows = G.reeg_window_rows(windows, len(recorder.make_input(name)[0]), rate, P.NEURAL_parameters())
+        # the rows, not from generate_all_features (reeg_window_rows): written out, and derived from the
+        # reference package's own times (the ordinary epochs' hop: its second ordinary epoch's start)
+        rows = REEG_ROWS_AT[name]
+        hop_seconds = RECORDED["features"][name]["values"]["FD"]["epochs"]["start_seconds"][1]
+        assert [int(np.floor(start / hop_seconds + 1e-9)) for start in epochs["start_seconds"]] == rows
         assert np.isnan(np.delete(values, rows, axis=1)).all()
     else:
         assert values.shape[1] == epochs["epoch_count"]

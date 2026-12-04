@@ -238,13 +238,48 @@ def preprocessed_summary(data_dict):
     }
 
 
-def compute_features(data_dict, features, params=None):
+def check_outputs(outputs, features, columns):
+    """generate_all_features' whole outputs for a request of features, before
+    they are split per feature: columns gives each feature's column names, as
+    stored with the reference values (not taken from the code under test).
+    The names are exactly those, in the order requested (features must be
+    requested in the order of FEATURE_SET_ALL, NEURAL's order); feats_median_all
+    has them all and one row; feats_median_ch the first 98 of them (NEURAL's
+    slice), one row per row of feats_per_epochs' epochs; feat_st exactly the
+    features requested, each a 1-D float array with one value per column
+    (checked as returned, before any conversion); feats_per_epochs, if
+    there is a per-channel feature, [channels][epochs][columns of the last
+    one]. Raises AssertionError."""
+    per_epochs, names, feat_st, median_ch, median_all = outputs
+    expected = [name for feature in features for name in columns[feature]]
+    assert list(names) == expected, "column names %s, expected %s" % (list(names), expected)
+    assert list(median_all.columns) == expected and median_all.shape == (1, len(expected)), (
+        "feats_median_all: shape %s, columns %s" % (median_all.shape, list(median_all.columns)))
+    assert list(median_ch.columns) == expected[:98], "feats_median_ch columns %s" % list(median_ch.columns)
+    assert sorted(feat_st) == sorted(features) and len(feat_st) == len(features), (
+        "feat_st holds %s, requested %s" % (list(feat_st), list(features)))
+    for feature in features:
+        value = feat_st[feature]  # as returned: a 1-D float array, one value per column (a one-band feature too)
+        assert isinstance(value, np.ndarray) and value.dtype.kind == "f", (
+            "feat_st[%r]: %s, not a float array" % (feature, type(value).__name__))
+        assert value.shape == (len(columns[feature]),), "feat_st[%r]: shape %s" % (feature, value.shape)
+    per_channel_features = [f for f in features if feature_group(f) != "connectivity"]
+    cube = np.asarray(per_epochs, dtype=float)
+    if per_channel_features:
+        assert cube.ndim == 3 and cube.shape[1:] == (median_ch.shape[0], len(columns[per_channel_features[-1]])), (
+            "feats_per_epochs: shape %s, %d epochs" % (cube.shape, median_ch.shape[0]))
+    else:
+        assert cube.size == 0, "feats_per_epochs for connectivity features only: shape %s" % (cube.shape,)
+
+
+def compute_features(data_dict, features, params=None, columns=None):
     """One call of NEURAL's generate_all_features for the given features, with
     the settings params (this repository's generate_all_features(...,
     params=params)); params=None makes the call without it, as
     make_reference.py does for the original NEURAL, which has no params and
-    uses its own defaults (original_settings). Returns NEURAL's outputs split
-    per feature:
+    uses its own defaults (original_settings). columns: each feature's
+    expected column names; if given, the whole outputs are checked first
+    (check_outputs). Returns NEURAL's outputs split per feature:
       columns           NEURAL's column names, one per frequency band
       feats_median_all  median over channels and epochs (the usual summary)
       feat_st           NEURAL's feat_st dictionary entry (also a summary)
@@ -259,9 +294,10 @@ def compute_features(data_dict, features, params=None):
 
     data = copy.deepcopy(data_dict)  # every call starts from the same data
     settings = {} if params is None else {"params": params}
-    per_epochs, names, feat_st, median_ch, median_all = generate_all_features.generate_all_features(
-        data, feat_set=list(features), **settings
-    )
+    outputs = generate_all_features.generate_all_features(data, feat_set=list(features), **settings)
+    if columns is not None:
+        check_outputs(outputs, features, columns)
+    per_epochs, names, feat_st, median_ch, median_all = outputs
     result = {}
     for feature in features:
         columns = [name for name in names if name.startswith(feature + "__")]

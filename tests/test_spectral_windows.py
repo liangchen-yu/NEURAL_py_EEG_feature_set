@@ -20,10 +20,12 @@ import copy
 import io
 import math
 import warnings
+from fractions import Fraction
 
 import numpy as np
 import pandas as pd
 import pytest
+from scipy import signal
 
 import neural_eeg_features_inputs as inputs
 import neural_outputs
@@ -212,11 +214,14 @@ def test_values_at_63_93_hz_are_the_reference_package_s(feature):
 @pytest.mark.parametrize("method", ["PSD", "robust-PSD", "bartlett-PSD"])
 @pytest.mark.parametrize("scaled", [0, 1])
 def test_spectrum_is_the_padded_welch_psd(method, n_fft, scaled):
-    """Written out independently: windows of 256 samples times the window,
-    padded with zeros at their end, the mean (or median) of their power
-    divided by sum(window ** 2) * Fs; scaled: doubled except at 0 Hz and, for
-    an even FFT length, at the Nyquist frequency."""
-    hop, window = (64, np.asarray(utils.gen_epoch_window(75, 4, "blackmanharris", 64, 1)[2]))
+    """Written out independently: windows of 256 samples times the window
+    (SciPy's symmetric Blackman-Harris, as the reference package's
+    get_window(..., fftbins=False)), padded with zeros at their end, the mean
+    (or median) of their power divided by sum(window ** 2) * Fs; scaled:
+    doubled except at 0 Hz and, for an even FFT length, at the Nyquist
+    frequency. The frequencies are the whole rFFT axis, and the total band's
+    bins (0.5 to 30 Hz, both included) are computed exactly (fractions)."""
+    hop, window = 64, signal.windows.blackmanharris(256)
     if method == "bartlett-PSD":
         hop, window = 256, np.ones(256)  # disjoint windows (the original hop rule: 255)
     frames = np.stack([EPOCH[k:k + 256] for k in range(0, 1024 - 256 + 1, hop)])
@@ -229,8 +234,18 @@ def test_spectrum_is_the_padded_welch_psd(method, n_fft, scaled):
                                                                     scaled)
     assert Nfreq == length and f_scale == length / 64 and len(pxx) == length // 2 + 1
     np.testing.assert_allclose(pxx, expected, rtol=1e-11, atol=1e-13 * expected.max())
-    np.testing.assert_allclose(fp, np.fft.rfftfreq(length, 1 / 64)[:len(fp)], rtol=1e-14)
-    np.testing.assert_array_equal(total, spectral_features.band_bins(0.5, 30, length, 64))
+    assert len(fp) == length // 2 + 1
+    np.testing.assert_allclose(fp, np.fft.rfftfreq(length, 1 / 64), rtol=1e-14, atol=0)
+    # bin k is at k * 64 / length Hz: from ceil(0.5 * length / 64) to floor(30 * length / 64)
+    first, last = math.ceil(Fraction(length, 128)), math.floor(Fraction(30 * length, 64))
+    np.testing.assert_array_equal(total, np.arange(first, last + 1))
+
+
+def test_the_window_is_scipy_s_blackman_harris():
+    """The production window that the Welch oracle above no longer takes."""
+    for rate, size in ((64, 256), (63.93, 255), (256, 1024)):
+        np.testing.assert_array_equal(utils.gen_epoch_window(75, 4, "blackmanharris", rate, 1)[2],
+                                      signal.windows.blackmanharris(size))
 
 
 def test_periodogram_is_never_padded():

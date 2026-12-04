@@ -163,11 +163,24 @@ def median_ch_columns(data, feat_set, params=None):
     return list(names), median_ch
 
 
+FOUR_BANDS = ["05_4", "4_7", "7_13", "13_30"]
+
+
+def original_columns(features):
+    """The column names with the original settings, written out: four bands
+    for every feature (the original NEURAL's rEEG bands too), one 0.5-30 Hz
+    column for spectral_edge_frequency, FD and the IBI features."""
+    one = ("spectral_edge_frequency", "FD", "IBI_length_max", "IBI_length_median", "IBI_burst_prc",
+           "IBI_burst_number")
+    return ["%s__%s" % (f, band) for f in features for band in (["05_30"] if f in one else FOUR_BANDS)]
+
+
 def test_subset_keeps_all_its_columns(long_data):
     """All features except FD: 73 columns, all kept, as on dc272ea."""
     features = [f for f in REFERENCE_23_FEATURES if f != "FD"]
     names, median_ch = median_ch_columns(long_data, features)
     assert len(names) == 73
+    assert names == original_columns(features)
     assert list(median_ch.columns) == names
 
 
@@ -186,6 +199,7 @@ def test_full_set_keeps_74_columns_with_nan_ibi_columns(long_data):
     are all NaN (IBI features are not computed per epoch)."""
     names, median_ch = median_ch_columns(long_data, None)
     assert len(names) == 74
+    assert names == original_columns(REFERENCE_23_FEATURES)
     assert list(median_ch.columns) == names
     ibi = [name for name in names if name.startswith("IBI_")]
     assert len(ibi) == 4 and names[-4:] == ibi

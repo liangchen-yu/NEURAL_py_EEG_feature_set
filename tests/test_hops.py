@@ -20,6 +20,7 @@ import contextlib
 import copy
 import io
 import math
+import traceback
 import warnings
 
 import numpy as np
@@ -424,8 +425,13 @@ def test_equal_counts_of_shifted_windows_until_step_5(rate, spare):
         short[300:300 + spare] = np.nan
         assert np.isfinite(coherence(x1, short, rate)).all() and (coherence(x1, short, rate) != clean).any()
     short[300:301 + spare] = np.nan
-    with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean"):
+    with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
         coherence(x1, short, rate)
+    # exactly the unequal window counts (13 and 12), not any error wrapped in the same message
+    cause = raised.value.__context__
+    assert type(cause) is ValueError, repr(cause)
+    assert "operands could not be broadcast together with shapes (13,2049) (12,2049)" in str(cause), repr(cause)
+    assert "gen_cross_spectrum" in [frame.name for frame in traceback.extract_tb(cause.__traceback__)]
     x1[600:601 + spare] = np.nan
     assert np.isfinite(coherence(x1, short, rate)).all()
 

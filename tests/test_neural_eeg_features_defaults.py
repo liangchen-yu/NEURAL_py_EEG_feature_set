@@ -230,8 +230,10 @@ ORDINARY_EPOCHS = {"64 Hz": 72, "256 Hz": 29, "64 Hz with missing samples": 45}
 # Each expected mismatch exactly as it is (Mismatch: values compared, finite here
 # and NaN in the reference package, NaN here and finite there, both finite and
 # outside the tolerance). Measured at step 4 (f261855); the smallest difference
-# counted is 42,903 times the tolerance and the largest not counted 3.7e-6 of
-# it, so the counts do not depend on the platform. NEURAL's values themselves
+# counted is over 30,000 times the tolerance (36,192, spectral_entropy per
+# channel, where it was measured; environment-dependent) and the largest not
+# counted under 1e-5 of it (3.7e-6), so the counts do not depend on the
+# platform. NEURAL's values themselves
 # are frozen too (MISMATCH_VALUES), and compared within the tolerance. A change
 # that alters a count or a value fails (ChangedMismatch) until both are updated
 # with it. The two connectivity_coh_mean comparisons on the input with NaN are
