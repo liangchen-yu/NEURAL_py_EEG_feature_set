@@ -4,6 +4,7 @@
 
 import functools
 import math
+import numbers
 import numpy as np
 from scipy import signal
 from scipy.interpolate import interp1d
@@ -15,6 +16,12 @@ import pandas as pd
 import pyedflib
 from NEURAL_py_EEG import mfiltfilt
 from NEURAL_py_EEG.NEURAL_parameters import check_hop_rule, check_window_overlap, plain_number
+
+
+# The window names get_window knows (in any case), and so the windows of the
+# spectral and connectivity features (gen_epoch_window).
+WINDOW_NAMES = ("hamm", "hamming", "hann", "hanning", "rect", "rectangular", "black", "blackman",
+                "blackmanharris", "kaiser", "tuke", "tukey", "bart", "bartlett")
 
 
 # noinspection SpellCheckingInspection
@@ -137,6 +144,36 @@ def index_like_pandas2(x):
     ):
         return x.to_numpy()
     return x
+
+
+def no_finite_sample(x):
+    """True if x has samples and none of them is finite (each NaN or
+    +/-inf): an empty epoch or channel for the reference missing-data rule
+    (params['MISSING_DATA_RULE'])."""
+    x = np.asarray(x, dtype=float)
+    return x.size > 0 and not np.isfinite(x).any()
+
+
+def finite_median(values, axis=None):
+    """The median of the finite values of values (NaN and +/-inf left out)
+    along axis, NaN where there are none, without numpy's "All-NaN slice"
+    (or "Mean of empty slice") warning: neural_eeg_features 0.6.1's
+    _numeric.median, along an axis. On finite values it is np.nanmedian's
+    (and np.median's) result."""
+    values = np.asarray(values, dtype=float)
+    finite = np.where(np.isfinite(values), values, np.nan)
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", "All-NaN slice encountered", RuntimeWarning)
+        warnings.filterwarnings("ignore", "Mean of empty slice", RuntimeWarning)
+        return np.nanmedian(finite, axis=axis)
+
+
+def safe_divide(numerator, denominator):
+    """numerator / denominator, or NaN if either is not finite or the
+    denominator is 0 (neural_eeg_features 0.6.1's _numeric.divide)."""
+    if not np.isfinite(numerator) or not np.isfinite(denominator) or denominator == 0:
+        return np.nan
+    return float(numerator / denominator)
 
 
 def hop_length(size, overlap, hop_of, win_type="rect"):
@@ -760,6 +797,138 @@ def check_bandpass(bands, Fs, n_samples, name):
             raise ValueError("%s [%g, %g] Hz: the band-pass filter needs more than %d samples "
                              "(params['FILTER_RULE'] = 'reference'); the recording has %d"
                              % (band, low, high, pad, n_samples))
+
+
+def _window_type_used(feat_name, settings):
+    """True if the feature feat_name uses settings['window_type'] in its
+    calculation: the rEEG features (the range windows, gen_rEEG) and
+    spectral_diff always; the
+    spectra of spectral_flatness, spectral_entropy, spectral_edge_frequency
+    and connectivity_BSI with the method 'psd' or 'robust-psd' (Bartlett's
+    uses a rectangular window, the periodogram none); connectivity_coh_mean
+    with 'psd', or with 'periodogram' or 'robust-psd' when
+    'coherence_zero_level' is not 'analytic' (connectivity_coh then uses
+    'PSD'; with 'analytic', 'bartlett-PSD'). An unknown or missing method or
+    zero level: False (those are not checked here)."""
+    if feat_name == "spectral_diff" or feat_name.startswith("rEEG_"):
+        return True
+    method = settings.get("method")
+    if not isinstance(method, str):
+        return False
+    method = method.lower()
+    if feat_name in ("spectral_flatness", "spectral_entropy", "spectral_edge_frequency", "connectivity_BSI"):
+        return method in ("psd", "robust-psd")
+    if feat_name == "connectivity_coh_mean":
+        if method == "psd":
+            return True
+        zero_level = settings.get("coherence_zero_level")
+        return method in ("periodogram", "robust-psd") and isinstance(zero_level, str) and \
+            zero_level.lower() != "analytic"
+    return False
+
+
+def _check_original_filter_band(low, high, Fs, name):
+    """Raise ValueError naming the band if filter_butterworth_withnans (the
+    original filter) cannot design it, with its own expressions: a false
+    lower edge (0) gives a low-pass filter at high, a false upper edge a
+    high-pass filter at low, else both; each edge used must give
+    0 < edge / (Fs / 2) < 1 (scipy.signal.butter's condition)."""
+    if not low:
+        edges = [("upper", high)]
+    elif not high:
+        edges = [("lower", low)]
+    else:
+        edges = [("upper", high), ("lower", low)]
+    for which, edge in edges:
+        Wn = edge / (Fs / 2)
+        if Wn <= 0 or Wn >= 1:
+            raise ValueError("%s [%g, %g] Hz: the %s edge must be above 0 Hz and below the Nyquist frequency "
+                             "(%g Hz) for the original filter (params['FILTER_RULE'] = 'original')"
+                             % (name, low, high, which, Fs / 2))
+
+
+def check_feature_settings(feat_name, settings, Fs):
+    """Raise ValueError naming the setting if a band or the window name that
+    the feature feat_name uses, with these settings of its group (as its
+    feature function gets them), cannot be used in its calculation. Pure: plain
+    comparisons, no state; it computes nothing. With
+    params['MISSING_DATA_RULE'] = 'reference', generate_all_features calls it
+    for each requested feature once, before any epoch is cut
+    (check_reference_settings), and each feature function before it returns
+    NaN without computing (missing samples, or no channel pair), so a setting
+    rejected on a complete recording is rejected on any, as
+    neural_eeg_features 0.6.1 checks its settings once, up front. A setting
+    is rejected only if the calculation on a complete recording rejects it:
+
+    - spectral: each band of 'freq_bands' (the features of BAND_FEATURES)
+      and 'total_freq_bands' (TOTAL_BAND_FEATURES), as main_spectral
+      (spectral_features.check_band: finite edges, the upper above the lower
+      and below Fs / 2);
+    - connectivity: each band of 'freq_bands', as main_connectivity;
+      connectivity_corr's filter as amplitude's;
+    - amplitude, FD, rEEG (the bands they filter, utils.filter_bands), and
+      connectivity_corr: with FILTER_RULE 'original' as
+      filter_butterworth_withnans designs them (_check_original_filter_band:
+      [0, high] is a low-pass filter). With 'reference' the band-pass filter
+      checks its bands itself where it filters (check_bandpass: in
+      generate_all_features before any epoch, in bandpass_bands before any
+      shortcut of a feature function), and not when filtered samples are
+      given, so they are not checked here;
+    - 'window_type', where the calculation uses it (_window_type_used): a
+      name that get_window knows (WINDOW_NAMES);
+    - 'HOP_RULE' (NEURAL_parameters.hop_rule) for the spectral features and
+      connectivity_BSI and connectivity_coh_mean, whose spectra read it;
+      spectral_edge_frequency's 'SEF' a number;
+    - rEEG's 'APPLY_LOG_LINEAR_SCALE' true or false (gen_rEEG's 'if').
+
+    The window lengths, overlaps and FFT lengths are checked where they were
+    (both rules); methods, 'qmax', 'coherence_zero_level',
+    'coherence_surr_iter' (read only with the zero level 'surr'),
+    'coherence_zero_alpha' (whether a negative one fails depends on the
+    number of windows),
+    'FILTER_REPLACE_ARTEFACTS', a flat band of the original amplitude filter
+    and, with HOP_RULE 'original', the window lengths and overlaps (nothing
+    checks them with that rule, as before) are not checked here (step
+    d1)."""
+    from NEURAL_py_EEG import NEURAL_parameters, spectral_features  # they import this module
+
+    group = "FD" if feat_name in ("FD", "fd_higuchi", "fd_katz") else feat_name.split("_")[0]
+    Fs = plain_number(Fs)
+    rows = []  # (setting, band) the calculation checks with check_band
+    filtered = []  # (setting, band) the calculation band-pass filters
+    if group == "spectral":
+        if feat_name in spectral_features.BAND_FEATURES:
+            rows += [("freq_bands[%d]" % n, band) for n, band in enumerate(settings["freq_bands"])]
+        if feat_name in spectral_features.TOTAL_BAND_FEATURES and "total_freq_bands" in settings:
+            rows.append(("total_freq_bands", settings["total_freq_bands"]))
+    elif group == "connectivity":
+        rows += [("freq_bands[%d]" % n, band) for n, band in enumerate(settings["freq_bands"])]
+        if feat_name == "connectivity_corr":
+            filtered = rows
+    elif group in ("amplitude", "FD", "rEEG"):
+        filtered = [("freq_bands[%d]" % n, band) for n, band in enumerate(filter_bands(settings["freq_bands"]))]
+    rule = NEURAL_parameters.filter_rule(settings) if filtered else None
+    for setting, band in rows:
+        spectral_features.check_band(band[0], band[1], Fs, "params[%r][%r]%s" % (
+            group, setting.split("[")[0], setting[len(setting.split("[")[0]):]))
+    for setting, band in filtered if rule == "original" else []:
+        name = "params[%r][%r]%s" % (group, setting.split("[")[0], setting[len(setting.split("[")[0]):])
+        _check_original_filter_band(plain_number(band[0]), plain_number(band[1]), Fs, name)
+    if group == "spectral" or feat_name in ("connectivity_BSI", "connectivity_coh_mean"):
+        NEURAL_parameters.hop_rule(settings)
+    if feat_name == "spectral_edge_frequency" and not isinstance(settings.get("SEF"), numbers.Real):
+        raise ValueError("params['spectral']['SEF'] must be a number; got %r" % (settings.get("SEF"),))
+    if group == "rEEG":
+        try:
+            bool(settings["APPLY_LOG_LINEAR_SCALE"])
+        except (TypeError, ValueError):
+            raise ValueError("params['rEEG']['APPLY_LOG_LINEAR_SCALE'] must be true or false; got %r"
+                             % (settings["APPLY_LOG_LINEAR_SCALE"],)) from None
+    if _window_type_used(feat_name, settings):
+        window = settings["window_type"]
+        if not (isinstance(window, str) and window.lower() in WINDOW_NAMES):
+            raise ValueError("params[%r]['window_type'] must be one of %s; got %r"
+                             % (group, ", ".join(WINDOW_NAMES), window))
 
 
 def check_finite_samples(x, channel):

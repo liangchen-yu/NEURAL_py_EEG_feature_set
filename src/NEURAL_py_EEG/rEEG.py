@@ -136,6 +136,29 @@ def rEEG_asymmetry(reeg):
     return (B - A) / (A + B)
 
 
+def _summary(feat_name, reeg, rule):
+    """feat_name's value for the range trace reeg, under the missing-data rule
+    (params['MISSING_DATA_RULE']). 'original': as before. 'reference': the
+    finite ranges, as neural_eeg_features 0.6.1 (reeg.range_statistics): none
+    gives NaN for every feature; the CV (sample SD / mean) of a single range is
+    0, and the CV and the asymmetry are NaN where their denominator is 0 or not
+    finite (its _numeric.divide). Otherwise the same expressions as before."""
+    if rule == "original":
+        return eval(feat_name)(reeg)
+    reeg = np.asarray(reeg, dtype=float)
+    values = reeg[np.isfinite(reeg)]
+    if values.size == 0:
+        return np.nan
+    if feat_name == "rEEG_CV":
+        sd = np.nanstd(values, ddof=1) if values.size > 1 else 0.0
+        return utils.safe_divide(sd, np.nanmean(values))
+    if feat_name == "rEEG_asymmetry":
+        A = np.nanmedian(values) - rEEG_lower_margin(values)
+        B = rEEG_upper_margin(values) - np.nanmedian(values)
+        return utils.safe_divide(B - A, A + B)
+    return eval(feat_name)(values)
+
+
 def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
     """
     Syntax: featx = rEEG(x, Fs, feat_name, params, filtered)
@@ -163,6 +186,12 @@ def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
 
     Outputs:
         featx  - feature at each frequency band
+
+    Missing samples, params['MISSING_DATA_RULE'] (NEURAL_parameters.
+    missing_data_rule; none: 'reference'): with 'reference' the summaries use
+    the finite ranges, and none gives NaN; the CV of one range is 0, and the
+    CV and the asymmetry are NaN where their denominator is 0 (as
+    neural_eeg_features 0.6.1). With 'original', as before.
     
     Example:
         import utils
@@ -198,6 +227,7 @@ def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
     NEURAL_parameters.check_windows(params, "rEEG", Fs)
 
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
+    rule = NEURAL_parameters.missing_data_rule(params)
     freq_bands = params["freq_bands"]
     # A flat [low, high] pair (the default [1, 20]) is one band; only its first
     # two values are used, as main_fd and generate_all_features' column names.
@@ -207,6 +237,20 @@ def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
     N_freq_bands = len(freq_bands)
     if N_freq_bands == 0:
         N_freq_bands = 1
+
+    # The reference missing-data rule: a window without a finite sample gives
+    # NaN for every band before anything is filtered (the original filter
+    # fails on it, or fills it with zeros), as neural_eeg_features 0.6.1. With
+    # the reference filter and no filtered samples the bands and infinity are
+    # checked first, as utils.bandpass_bands does, then the bands as
+    # on complete samples (utils.check_feature_settings).
+    if rule == "reference" and utils.no_finite_sample(x):
+        if NEURAL_parameters.filter_rule(params) == "reference" and not len(freq_bands) == 0 and filtered is None:
+            utils.check_bandpass(utils.filter_bands(params["freq_bands"]), Fs, len(x), "rEEG freq_bands")
+            utils.check_finite_samples(x, "x")
+        utils.check_feature_settings(feat_name, params, Fs)
+        reference_bands = NEURAL_parameters.filter_rule(params) == "reference" and not len(freq_bands) == 0
+        return np.full(len(utils.filter_bands(params["freq_bands"])) if reference_bands else N_freq_bands, np.nan)
 
     if NEURAL_parameters.filter_rule(params) == "reference" and not len(freq_bands) == 0:
         bands = utils.filter_bands(params["freq_bands"])
@@ -224,7 +268,7 @@ def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
                 NEURAL_parameters.hop_rule(params),
             )
             try:
-                featx[n] = eval(feat_name)(reeg)
+                featx[n] = _summary(feat_name, reeg, rule)
             except:
                 raise ValueError("Feature function not found: %s" % feat_name)
         return featx
@@ -257,7 +301,7 @@ def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
         )
 
         try:
-            featx[n] = eval(feat_name)(reeg)
+            featx[n] = _summary(feat_name, reeg, rule)
         except:
             raise ValueError("Feature function not found: %s" % feat_name)
 

@@ -134,7 +134,8 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
         params     - FD settings (dictionary); None or empty uses the NEURAL
                      defaults (NEURAL_parameters.group_settings). Reads
                      'freq_bands', 'FILTER_RULE' (NEURAL_parameters.filter_rule;
-                     none: 'reference'), with the original rule
+                     none: 'reference'), 'MISSING_DATA_RULE' (see below),
+                     with the original filter rule
                      'FILTER_REPLACE_ARTEFACTS', 'qmax' (kmax, read only for
                      fd_higuchi) and, for 'FD', 'method'
         filtered   - with params['FILTER_RULE'] = 'reference' only: the band
@@ -164,10 +165,14 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
     'method' must otherwise be the string 'higuchi' or 'katz'; any other
     value or type (array, list, number) raises ValueError (MATLAB's
     otherwise-branch was not run, so it is not matched).
-    NaN samples are not removed: NaNs left after filtering are skipped by
-    fd_higuchi and make fd_katz return NaN; with the original filter rule,
-    the 'zeros' and interpolation modes fill gaps during filtering. The
-    reference filter (utils.bandpass_recording) restores every NaN.
+    Missing samples, params['MISSING_DATA_RULE'] (NEURAL_parameters.
+    missing_data_rule; none: 'reference'): with 'reference', any non-finite
+    sample of x gives NaN for every band, as neural_eeg_features 0.6.1. With
+    'original', NaN samples are not removed: NaNs left after filtering are
+    skipped by fd_higuchi and make fd_katz return NaN; with the original
+    filter rule, the 'zeros' and interpolation modes fill gaps during
+    filtering. The reference filter (utils.bandpass_recording) restores
+    every NaN.
 
     Example:
         from NEURAL_py_EEG import utils
@@ -221,10 +226,21 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
     if frequency_bands.size == 0:
         band_count = 1
 
+    # The reference missing-data rule (params['MISSING_DATA_RULE']; none:
+    # 'reference'): any non-finite sample of x makes every band NaN, as
+    # neural_eeg_features 0.6.1 (fractal.py: higuchi_fd and katz_fd). Before
+    # the NaN the bands are checked (utils.check_feature_settings), so an
+    # unusable band raises as on complete samples.
+    any_gap = NEURAL_parameters.missing_data_rule(params) == "reference" and not np.isfinite(
+        np.asarray(x, dtype=float)).all()
+
     if NEURAL_parameters.filter_rule(params) == "reference" and frequency_bands.size > 0:
         bands = utils.filter_bands(params["freq_bands"])
         if filtered is None:
             filtered = utils.bandpass_bands(x, fs, bands, "FD freq_bands", "x")
+        if any_gap:
+            utils.check_feature_settings(feat_name, params, fs)
+            return np.full(len(bands), np.nan)
         band_features = np.empty(len(bands))
         for band_index in range(len(bands)):
             band_samples = np.array(filtered[band_index], dtype=float)
@@ -235,6 +251,9 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
                 raise ValueError("Feature function not found: %s" % feat_name)
         return band_features
 
+    if any_gap:
+        utils.check_feature_settings(feat_name, params, fs)
+        return np.full(band_count, np.nan)
     band_features = np.empty(band_count)
     for band_index in range(band_count):
         # Filters can fill NaN gaps in place, so each band starts from a fresh

@@ -68,6 +68,9 @@ CHANGES = {
 }
 ORDER = list(CHANGES)
 DONE = {"3c", "3d", "3e", "3f", "4"}  # the changes made so far; each commit of step 3 and later adds its own
+# The default missing-data rule (params['MISSING_DATA_RULE']), written out: it
+# decides how check_tables checks the medians (test_the_missing_data_rule_is_the_default).
+MISSING_DATA_RULE = "original"
 
 
 # Comparisons that already pass although NEURAL and the reference package still
@@ -424,6 +427,10 @@ def test_fixture_settings_are_the_reference_defaults():
         assert stored["features"] == expected == list(REFERENCE["results"][case])
 
 
+def test_the_missing_data_rule_is_the_default():
+    assert NEURAL_parameters.NEURAL_parameters()["MISSING_DATA_RULE"] == MISSING_DATA_RULE
+
+
 def test_done_lists_known_changes():
     assert DONE <= set(CHANGES)
     for (case, feature), known in KNOWN_FAILURES.items():
@@ -635,12 +642,23 @@ def same(new, expected, what):
                                equal_nan=True, err_msg=what)
 
 
-def check_tables(out, feature, columns, n_channels, n_epochs):
+def finite_median(values, axis):
+    """The median of the finite values of values along axis, NaN where there
+    are none: the reference package's median (_numeric.median), written out
+    here for the checks of the reference missing-data rule."""
+    values = np.moveaxis(np.asarray(values, dtype=float), axis, -1)
+    rows = values.reshape(-1, values.shape[-1])
+    medians = [np.median(row[np.isfinite(row)]) if np.isfinite(row).any() else np.nan for row in rows]
+    return np.array(medians).reshape(values.shape[:-1])
+
+
+def check_tables(out, feature, columns, n_channels, n_epochs, rule=MISSING_DATA_RULE):
     """Every table that generate_all_features returned for this one feature:
     exactly its columns, rows and dimensions (columns, n_channels and n_epochs
     from the caller, written out), and the summaries agreeing with the tables
-    they come from. A plain AssertionError: never an expected failure (only the
-    values may differ from the reference package's)."""
+    they come from, by the medians of the missing-data rule the call used
+    (rule; default: the default's). A plain AssertionError: never an expected
+    failure (only the values may differ from the reference package's)."""
     per_epochs, names, feat_st, median_ch, median_all = out
     # the complete set of bands: exactly the reference's, no more, no fewer
     assert names == columns, "NEURAL's columns %s, the reference's bands %s" % (names, columns)
@@ -660,6 +678,8 @@ def check_tables(out, feature, columns, n_channels, n_epochs):
             assert np.size(per_epochs) == 0, "feats_per_epochs for %s: shape %s" % (feature, np.shape(per_epochs))
             if group == "IBI":
                 assert np.isnan(epoch_table).all(), "IBI per epoch: NEURAL has none"
+            elif rule == "reference":  # the summary: the median of the finite per-epoch values
+                same(summary, finite_median(epoch_table, 0), "feat_st and the epochs of feats_median_ch")
             else:  # the summary: the median of the per-epoch values, NaN epochs left out
                 same(summary, np.nanmedian(epoch_table, axis=0), "feat_st and the epochs of feats_median_ch")
         else:
@@ -667,6 +687,12 @@ def check_tables(out, feature, columns, n_channels, n_epochs):
             assert cube.shape == (n_channels, n_epochs, len(columns)), \
                 "feats_per_epochs: %s; %d channels, %d epochs, %d bands" % (cube.shape, n_channels, n_epochs,
                                                                           len(columns))
+            if rule == "reference":
+                # the reference missing-data rule: every median of the finite values only, per epoch
+                # over the channels, and over the channels of each channel's median over its epochs
+                same(epoch_table, finite_median(cube, 0), "feats_median_ch and feats_per_epochs")
+                same(summary, finite_median(finite_median(cube, 1), 0), "feat_st and feats_per_epochs")
+                return
             # per epoch: the median over the channels (np.median: NaN when a channel is)
             assert np.array_equal(epoch_table, np.median(cube, axis=0), equal_nan=True), \
                 "feats_median_ch is not the median over the channels of feats_per_epochs"
@@ -705,13 +731,14 @@ def test_matches_the_reference_package(case, feature, level, neural):
     compare(case, feature, level, neural)
 
 
-def check(case, feature, level, out):
+def check(case, feature, level, out, rule=MISSING_DATA_RULE):
     """One comparison of NEURAL's outputs (out, a generate_all_features call
-    for this feature alone) with the reference values."""
+    for this feature alone, with the missing-data rule rule) with the
+    reference values."""
     entry = REFERENCE["results"][case][feature]
     per_epochs, names, feat_st, median_ch, median_all = out
     columns = column_names(feature, entry)
-    check_tables(out, feature, columns, len(inputs.CHANNELS), ORDINARY_EPOCHS[case])
+    check_tables(out, feature, columns, len(inputs.CHANNELS), ORDINARY_EPOCHS[case], rule)
     bands = list(entry["bands"])
     band_index = [names.index(c) for c in columns]  # one feature per call: its bands in NEURAL's order
 

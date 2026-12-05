@@ -130,23 +130,30 @@ def original_settings():
     params['EPOCH_IGNORE_PRC_NANS'] = 50
     params['HOP_RULE'] = 'original'  # a setting this repository added: the original's hops
     params['FILTER_RULE'] = 'original'  # a setting this repository added: the original's filters
+    params['MISSING_DATA_RULE'] = 'original'  # a setting this repository added: the original's NaN handling
     return params
 
 
 # The groups whose features filter: generate_all_features gives them the filter
 # rule (this repository's NEURAL_parameters.FILTER_GROUPS, written out here).
 FILTER_GROUPS = ('amplitude', 'FD', 'rEEG', 'connectivity')
+# The groups computed per epoch: generate_all_features gives them the
+# missing-data rule (NEURAL_parameters.MISSING_DATA_GROUPS, written out here).
+MISSING_DATA_GROUPS = ('spectral', 'FD', 'amplitude', 'rEEG', 'connectivity')
 
 
 def original_group(group):
     """One group of original_settings(), for calling its feature function
     directly: generate_all_features gives a group the hop rule of the settings,
-    and the groups that filter the filter rule
-    (NEURAL_parameters.group_settings); a direct call must do so itself."""
+    the groups that filter the filter rule, and those computed per epoch the
+    missing-data rule (NEURAL_parameters.group_settings); a direct call must
+    do so itself."""
     params = original_settings()
     settings = dict(params[group], HOP_RULE=params['HOP_RULE'])
     if group in FILTER_GROUPS:
         settings['FILTER_RULE'] = params['FILTER_RULE']
+    if group in MISSING_DATA_GROUPS:
+        settings['MISSING_DATA_RULE'] = params['MISSING_DATA_RULE']
     return settings
 
 

@@ -17,8 +17,10 @@ of every change are in the table and sections below.
   defaults for rEEG, the ordinary epochs, the spectral windows and the connectivity
   windows; hops and the coherence window count (step 3, the defaults); your feature filter
   (step 4).
-- Remaining: the missing-data rules (step 5), and the burst detector and IBI features
-  (step 6).
+- In progress: the missing-data rules (step 5). The setting is in (5a:
+  `params['MISSING_DATA_RULE']`, your rules as `'reference'`); the original NEURAL's rules stay
+  the default until 5b.
+- Remaining: the burst detector and IBI features (step 6).
 
 **2. Changes so far.** "Definitions" is the reference package's `docs/definitions.md`.
 Effects are on the fork's two synthetic 300 s test recordings unless stated.
@@ -79,8 +81,9 @@ Please confirm (open):
 - rEEG placement: the fork's tables have one row per ordinary epoch. Each rEEG value
   goes in the row of the epoch that starts with its window (or the last complete one
   before it), and the other rEEG rows are NaN. Two windows in one row are an error.
-- Old behaviour kept: the old filter is selectable (`FILTER_RULE = 'original'`), and the old
-  missing-data rule will be, so that earlier results can be reproduced.
+- Old behaviour kept: the old filter is selectable (`FILTER_RULE = 'original'`), and so is the
+  old missing-data rule (`MISSING_DATA_RULE = 'original'`, 5a), so that earlier results can be
+  reproduced.
 - Referential check: skipping it will be possible both as a NEURAL_py parameter and as
   an app setting.
 - IBI: the bundled burst detector and the IBI features will follow your code.
@@ -133,6 +136,7 @@ plan: we won't release or use the branch for analysis until step 5.
 | 10 | Hops between windows by the reference package's formulas, for every kind of window, and the actual number of windows in the analytic coherence threshold; new setting `params['HOP_RULE']`. **Default `connectivity_BSI` and `connectivity_coh_mean` change at every rate, and the four windowed spectral features at some non-integer rates** | `utils.gen_epoch_window`: `ceil((L - 1) * ((100 - overlap) / 100))` for a spectrum (so Bartlett windows overlapped by one sample), else `ceil(b * ((100 - overlap) / 100))`, b = L, L - 1 ('hamm') or L + 1 ('hann'). Coherence threshold: the nominal number of windows, `floor(len(x1) / (Fs * L_window))`, dividing by zero for one | `params['HOP_RULE'] = 'reference'` (default): epochs `size - int(size * overlap // 100)`; spectral and connectivity windows `max(1, int(size - size * overlap / 100))`; rEEG's range windows `max(1, int(np.ceil(base * (1 - overlap / 100))))`. Threshold from `(n - size) // hop + 1` windows, n the samples of the shorter channel; fewer than 2: the pair is NaN. `'original'`: exactly as before. With `'reference'`, window lengths below two samples and overlaps outside 0-99 % raise `ValueError` naming the setting | `extraction.py` 210; `spectral.py` 37-39; `connectivity.py` 103-108; `_numeric.py` 77-83; limits: `config.py` 85-87, `extraction.py` 161-167 | (a) Hops equal to the reference package's functions in 1,094,270 comparisons, and epoch starts and frame counts in 2,368 cases. (b) At the defaults all six spectral features now agree with it to 3.8e-15 relative at 10 rates (63.93 Hz: was up to 10 % in a summary), and, with its Bartlett windows set as here, BSI and coherence to 1.2e-15. (c) `'original'`: every stored case identical to commit 49b6374 (52 cases, 336,614 numbers), and 682 further feature outputs at 10 rates and with NaN, warnings included. (d) At the defaults only the features above change. New `tests/test_hops.py` (391 tests) |
 | 11 | Connectivity windows at the reference package's defaults: the Welch PSD of 4 s Blackman-Harris windows with 75 % overlap, padded to a 4096-point FFT, and the analytic coherence threshold with it. **Default `connectivity_BSI` and `connectivity_coh_mean` values change** | `params['connectivity']`: `method = 'bartlett-PSD'`, `L_window = 8` s, `window_type = 'hamm'` and `overlap = 75` % (both unused by Bartlett); the FFT as long as the window. Two windows in a 16 s epoch: a threshold of 0.95. With the Welch PSD and the analytic threshold `connectivity_coh` switched to Bartlett, with a warning that failed from the second epoch on (`Feature function not found`) | `'PSD'`, `4` s, `'blackmanharris'`, `75` %; new `n_fft = 4096` (None: the window's length, the original behaviour), with the limits of the spectral one. No switch: the threshold works with both PSDs. 13 windows in a 16 s epoch, a threshold of 0.2209, at 64 and at 63.93 Hz. `coherence_window_count` converts NumPy numbers (`np.uint16(511)` gave 128 instead of 0). Runtime relative to the original settings: 4.7× for 300 s and 4.1× for 60 min. Until step 5, missing samples in one channel of a pair make coherence fail (section 8) | "Processing defaults" (connectivity spectra; coherence significance; "a 16-second epoch contains 13 four-second windows"); `config.py` 178-182 and 92-94; `connectivity.py` 58-69, 102-108 and 160-166; `spectral.py` 50-52 and 64 | (a) With the original settings passed, every stored case identical to commit 93e4228 (62 outputs, 59 `generate_all_features` calls), and 205 further outputs at ten rates; with the former connectivity defaults passed, 84 outputs identical to its defaults. (b) The 8 comparisons with the reference fixtures on both inputs without NaN now pass, the earlier 37 still do. On 22 arrays without NaN at 15 rates BSI and coherence agree with the reference package to 1.1e-15 relative on EEG-like signals and noise and 1.8e-14 on random walks. (c) At the defaults the other 17 non-IBI features, and IBI, identical to commit 93e4228. New `tests/test_connectivity_windows.py` (153 tests) |
 | 12 | The reference package's feature filter for the amplitude features, FD, `connectivity_corr` and rEEG: each channel's whole recording, NaN set to 0, a Tukey taper (alpha 0.05), an order-21 Butterworth band-pass in second-order sections forwards and backwards, NaN restored; the epochs cut from it; new setting `params['FILTER_RULE']` (4b; default since 4c). **Default values of these 11 features change** | Each epoch (or rEEG window) filtered on its own: order-5 low-pass then high-pass in (b, a) form (`utils.filter_butterworth_withnans`), NaN filled as `FILTER_REPLACE_ARTEFACTS` says, then NaN again | `'reference'` (default): `utils.bandpass_recording`, once per channel and band per call (`generate_all_features.RecordingFilters`), the epochs cut by the same code as the raw ones; the feature functions take the filtered samples (`filtered`), or filter the array they are given. An epoch's values depend on the whole recording (the taper scales the first and last 2.5 %). Lower band edge above 0 Hz, more than 129 samples, no infinite sample; else `ValueError` naming the band or channel. `FILTER_REPLACE_ARTEFACTS` has no effect. `'original'`: exactly as before. Runtime relative to the original settings: 2.8× for 300 s and 2.6× for 60 min (4.7× and 4.4× before, in the same runs); `connectivity_corr` needs more memory (section 12) | "Feature filters" (definitions 58, 106-109, 274, 569-571, 768); `_numeric.py` 124-138; `extraction.py` 50-64, 104-107, 241-256, 290-304, 329-331 | (a) With the original settings passed, every stored case identical to commit 5ba4bbd (246 calls, printed text and warnings included). (b) At the defaults the other 8 non-IBI features and IBI identical (492 calls). (c) On identical arrays at 8 rates from 63.5 to 256 Hz, 63.93 Hz included, all 120,048 values of the 11 features within the tolerance of the reference package's (at most 2.2e-12 relative); 125 of the 170 fixture comparisons pass, 19 of 23 features match. (d) The filter design and filtered samples recorded from the reference package, checked in CI. New `tests/test_feature_filter.py` (235 tests) |
+| 13 | The reference package's missing-data rules, selectable: new setting `params['MISSING_DATA_RULE']` (5a; default from 5b). No output change at the defaults or with `'original'` | An epoch (or rEEG window) is used by every feature, connectivity included (all its channels together), if less than `EPOCH_IGNORE_PRC_NANS` percent (50) of its samples are NaN; the features leave the NaN out; `feats_median_ch` and `feats_median_all` take `np.median` (a NaN there gives NaN); channels without any sample are dropped | `'original'` (default until 5b): exactly as before. `'reference'`: an ordinary epoch is used by the spectral, FD and amplitude features if fewer than `int(n * EPOCH_IGNORE_PRC_NANS // 100)` of its n raw samples are missing (always with none, never with all; the threshold from 0 to 100, else `ValueError`); the six spectral features and FD NaN for an epoch with any non-finite sample; amplitude on the finite samples (the envelope SD of one sample 0); connectivity without threshold, each pair with a non-finite sample in the epoch left out (NaN if none is left); rEEG without threshold, its summaries of the finite ranges; every median of the finite values only, so `feat_st` equals `feats_median_all`; channels without any sample kept (NaN); an epoch, rEEG window or channel without any finite sample NaN before anything is filtered. A group's dictionary without the key means `'reference'`. The settings are checked once, up front, as in the reference package, never per epoch: one pure check (`utils.check_feature_settings`: the bands, used window names, hop rule, `SEF` and rEEG's log-scale switch of each feature, rejected only where the calculation on a complete recording rejects them) before any epoch is cut, and before each feature function's NaN shortcut | "Missing data and recording boundaries" (definitions 104-125); `extraction.py` 197-200 (`_usable`), 230, 292-296, 387, 405; `spectral.py` 124; `fractal.py` 34, 53; `reeg.py` 43; `_numeric.py` 42-67; `config.py` 225, 247 | HEAD and 5a identical on 1,120 `generate_all_features` calls (900,612 values; outputs, errors, warnings, printed text) and 114 direct calls. With `'reference'`: 4,061 values recorded from the reference package on three inputs, 0 differ (largest 9.0e-15 relative); the 54 non-IBI fixture comparisons of the input with missing samples pass, the 37 that are expected failures at the default included; without missing samples both rules give bit-identical outputs. Parity on 1,110 cases (214 settings covering every settings key each feature's calculation reads, their features, both filter rules): rejected up front exactly when the calculation on a complete recording rejects (the step-d1 settings never by the new check); a direct call on missing samples exactly as on complete ones (1,748 comparisons). 33 planted faults each fail named tests. New `tests/test_missing_data.py` (section 13) |
 
 ## 1. Removal of 7 features
 
@@ -1976,6 +1980,186 @@ demos:
 - New in 4b: `tests/test_feature_filter.py` (235 tests), `tests/make_feature_filter_reference.py`,
   `tests/feature_filter_reference_0.6.1.json` (170,466 bytes).
 
+## 13. Missing data (step 5: 5a)
+
+**Settings.** New `params['MISSING_DATA_RULE']` (5a), top level beside `HOP_RULE` and `FILTER_RULE`:
+`'reference'`, the reference package's handling of missing samples (NaN), or `'original'`, the
+original NEURAL's. The default stays `'original'` until 5b, so no output changes unless
+`'reference'` is passed. The groups computed per epoch (`NEURAL_parameters.MISSING_DATA_GROUPS`:
+spectral, FD, amplitude, rEEG, connectivity) get it from `group_settings`. A group's dictionary
+without the key means `'reference'`, as for `HOP_RULE` and `FILTER_RULE`: a feature function
+called directly with a group of `NEURAL_parameters()` uses the reference package's rule. A
+complete `params` needs the key (`check_parameters`); any other value raises `ValueError` naming
+it, also in the feature functions. With `'reference'`, `EPOCH_IGNORE_PRC_NANS` must be a number
+from 0 to 100 (the reference package's `max_nan_percent`), else `ValueError` naming it before
+anything is computed; with `'original'` it is not checked, as before. The threshold stays a number
+(50 here, 20 in the reference package; 5b), without an "unspecified" value.
+
+| | `'reference'` | `'original'` (default until 5b) |
+| --- | --- | --- |
+| Epochs used | spectral, FD and amplitude: an ordinary epoch with m of its n raw samples missing if m < n and (m = 0 or m < int(n × threshold // 100)) (`generate_all_features.epoch_is_used`); rEEG and connectivity: every epoch | every feature, rEEG windows and connectivity (all its channels together) included: if 100 × m / n < threshold |
+| Spectral (6), FD | NaN in every band for an epoch with any non-finite sample | the features leave the NaN out (FD: filtered around them) |
+| Amplitude (4) | the finite filtered samples; the envelope SD of a single one 0; none: NaN, without warnings | the NaN left out; the SD of a single sample NaN, with numpy's warning; none: the envelope features fail |
+| Connectivity (3) | each pair with a non-finite sample in the raw epoch left out, both channels; NaN if no pair is left, without warnings; BSI's spectra of the kept pairs' channels only; the median over the kept pairs | each channel's NaN removed on its own: coherence fails when the two channels of a pair keep different numbers of windows, BSI when a channel has no sample in the epoch |
+| rEEG (5) | no threshold; summaries of the finite ranges: none gives NaN, the CV of one range 0, the CV and asymmetry NaN for a zero denominator, without warnings | the window's threshold, as the ordinary epochs |
+| Medians | of the finite values only, at every level: each channel's over its epochs, over the channels (`feat_st`), `feats_median_ch` per epoch over the channels, `feats_median_all` (`utils.finite_median`); `feat_st` equals `feats_median_all`'s row | `np.nanmedian` per channel and for `feat_st`; `np.median` for the two tables, so a NaN channel or epoch makes them NaN |
+| Channels without any sample | kept, their values NaN (not filtered: each filter rule) and their pairs left out; a recording without any sample gives NaN for every feature | dropped before anything is computed; a recording without any sample fails |
+
+Reference package: `extraction.py` 197-200 (`_usable`), 230 (the gate), 292-296 (the pairs), 387
+and 405 (`median` per channel and over the channels); `spectral.py` 124; `fractal.py` 34 and 53;
+`reeg.py` 43 (`range_statistics`); `_numeric.py` 42-67 (`median`, `sample_sd`, `divide`);
+`config.py` 225 and 247; `docs/definitions.md` 104-125 ("Missing data and recording boundaries").
+
+**Where it is implemented.** `generate_all_features`: the threshold check, the gate
+(`epoch_is_used`), no gate for rEEG and connectivity, the channel drop by rule, and the medians
+(`median_over`). The feature functions read the rule from their group, so direct calls follow it:
+`main_spectral` and `main_fd` (any non-finite sample: NaN), `main_amplitude` (`_band_value`; no
+finite sample: NaN, before any filter), `main_rEEG` (no finite sample: NaN, before any filter;
+`_summary`: the median
+and the margins as before, the CV `sample SD / mean` with `utils.safe_divide`, the asymmetry
+`(B - A) / (A + B)` with it), `main_connectivity` (`kept_pairs`: the channels of the pairs left,
+renumbered, with their filtered samples). The expressions of the defined cases are those of the
+original rule, so without any missing sample both rules give bit-identical outputs (all 19
+non-IBI features, `tests/test_missing_data.py`).
+
+**Empty epochs, rEEG windows and channels (review of 5a).** With `'reference'` an epoch or rEEG
+window without any finite sample is NaN for every band before anything is filtered, with either
+filter rule: `main_amplitude` and `main_rEEG` return NaN of their output's shape, and
+`generate_all_features` does not compute such an rEEG window nor filter such a channel
+(`utils.no_finite_sample`). Before, with `FILTER_RULE = 'original'`, a 128 s recording with one
+channel without data and one clean failed in rEEG's filter (`IndexError`, `'nans'` fill), or, with
+the `'zeros'` fill, gave that channel a range of 0 that halved every rEEG summary. Now the
+summaries are the clean channel's alone (each fill and filter rule).
+
+**Settings are checked once, up front, and before every shortcut (review of 5a).** With
+`'reference'` an epoch that missing samples keep from being computed gives NaN without computing,
+so it would skip the checks that a computed epoch makes. As the reference package validates its
+settings once (its config dataclasses and `extraction._validate_recording_settings`), never per
+epoch, the checks are in one pure function, `utils.check_feature_settings(feat_name, settings,
+Fs)`: plain comparisons, no state, nothing computed, no random number. With `'reference'`,
+`generate_all_features` calls it for every requested feature once, after the existing entry
+checks and before any epoch is cut (`check_reference_settings`), and each feature function before
+it returns NaN without computing: `main_spectral` and `main_fd` (a non-finite sample),
+`main_amplitude` and `main_rEEG` (no finite sample), `main_connectivity` (fewer than 2 channels, no
+labels, no pair, no pair without a missing sample). Each feature checks only the settings its
+calculation uses, and a setting is rejected only if the calculation rejects it on a complete
+recording:
+
+- the bands: spectral `freq_bands` and `total_freq_bands` and connectivity `freq_bands` as their
+  feature functions (finite edges, the upper above the lower and below `Fs / 2`: the reference
+  package's `band.high < rate / 2`); the bands that are filtered (amplitude, FD, rEEG,
+  `connectivity_corr`) with `FILTER_RULE = 'original'` as the original filter designs them (a lower
+  edge of 0 gives a low-pass filter, so `[0, 20]` Hz works; each edge used must give
+  `0 < edge / (Fs / 2) < 1`). With `'reference'` the band-pass filter checks its bands itself where
+  it filters (`utils.check_bandpass`, a lower edge above 0 Hz included, the reference package's
+  `band.low`): in `generate_all_features` before any epoch, in a direct call before any shortcut,
+  and not when filtered samples are given (nothing is filtered then, with or without missing
+  samples);
+- `window_type` only where the calculation uses it (rEEG's range windows and `spectral_diff`
+  always; the Welch spectra, `'psd'` or `'robust-psd'`, of the other windowed spectral features and
+  BSI; coherence's): a name `get_window` knows (`utils.WINDOW_NAMES`). Bartlett's PSD uses a
+  rectangular window and the periodogram none, so their `window_type` is not checked;
+- `HOP_RULE` for the spectra that read it, and the edge frequency's `SEF` a number;
+- rEEG's `APPLY_LOG_LINEAR_SCALE` true or false (an array of several values is neither).
+
+The window lengths (at least two samples), overlaps and `n_fft` stay checked where they were, with
+either rule. Every settings key that a feature's calculation reads (`params[group]` and the
+top-level epoch settings and rules) is in the parity matrix of `tests/test_missing_data.py`
+(`PARITY_KEYS`, checked by a test). Not checked (step d1): the spectral, FD and connectivity
+`method`, FD `qmax`, `coherence_zero_level` (only `'analytic'` completes; `'surr'` and `''` fail in
+the calculation on every recording), `coherence_surr_iter` (read only with `'surr'`),
+`coherence_zero_alpha` (negative values: the analytic threshold `1 - alpha ** (1 / (n - 1))` is
+complex, and fails, unless the n windows are 2, as two 8 s windows in a 16 s epoch; and, in a direct
+call, a non-number: `generate_all_features` rejects one with either rule, as before),
+`FILTER_REPLACE_ARTEFACTS` (`generate_all_features` rejects a non-string with either rule, as
+before), a flat `[low, high]` amplitude band with the original filter (with the band-pass filter
+it is checked like any band), and, with `HOP_RULE = 'original'`, the window lengths and overlaps of
+the spectral, connectivity and rEEG windows (nothing checks them with that rule, as before; a
+window of fewer than two samples can then fail in the calculation, in ways that depend on the
+window, the method and the recording length). With
+`'original'` nothing is added: no pair still returns NaN at once, without surrogates, numpy's global
+random state untouched. The fork's coherence surrogates (`coherence_zero_level = 'surr'`,
+`rand_phase`) draw from numpy's global random state with either rule, where the reference package
+uses a local `np.random.default_rng(seed)`: a follow-up, not changed in 5a.
+
+**Not missing data.** An infinite sample: with `'reference'` the spectral features and FD are NaN
+for its epoch, and a requested feature that filters raises, as since step 4 (`ValueError` naming
+the channel); step d1 rejects infinity up front. An epoch shorter than the spectral window is not
+changed here.
+
+**The original rule's failures are kept.** With `'original'` coherence still fails when missing
+samples leave the two channels of a pair different numbers of windows, also with the new windows
+and either hop rule; BSI when a channel, paired or not, has no sample in an epoch; every feature
+but IBI for a recording without any sample (`tests/test_hops.py`, `tests/test_params.py`,
+`tests/test_missing_data.py`). With `'reference'` none of these fails.
+
+**Verification (5a).**
+
+- (a) No output change unless `'reference'` is passed: HEAD (extracted with `git archive`) and 5a
+  on 1,120 `generate_all_features` calls (six synthetic inputs: the clean 300 s, the 256 Hz and
+  the stored input with missing samples; staggered gaps with a channel without any sample;
+  synchronized gaps; gaps near the thresholds. Settings: none, the defaults, the original
+  settings, `HOP_RULE` or `FILTER_RULE` `'original'`, thresholds 0, 20, 19.62 and 100. Every
+  feature alone and all together): identical outputs, errors, warnings and printed text (900,612
+  values; 70 calls fail, identically). 114 direct calls of the `main_*` functions (no settings,
+  `group_settings`, the original groups; epochs with and without gaps): identical. The regression
+  tests pass unchanged.
+- (b) The reference package, recorded as literals in `tests/test_missing_data.py`: 4,061 summary,
+  per-channel and per-epoch values on three inputs (staggered gaps, a channel without any sample
+  and whole epochs without data in a channel that is in no pair; a single rEEG range; one channel
+  mostly missing) and its gate on 13 cases: 0 differ beyond 1e-9 relative + 1e-12, the largest
+  difference 9.0e-15 relative; 2,255 bit for bit; NaN in the same 773 places.
+- (c) The stored fixtures (section 6) with `'reference'` and threshold 20 passed: the 54 non-IBI
+  comparisons of the input with missing samples pass, among them the 37 that are expected
+  failures at the default and the 2 that a median hides (`STEP_5_HIDDEN`).
+- (d) Without missing samples both rules are bit-identical (all five outputs).
+- (e) 17 planted faults, each failing named tests in `tests/test_missing_data.py` (and
+  `tests/test_hops.py`, `tests/test_connectivity_windows.py`): the gate with `<=`, with
+  `round()` or without the exception for complete epochs; the spectral or the FD rule removed;
+  the pair checked on its left channel only; BSI's spectra of every channel; `np.nanmedian`
+  (keeping +inf) at the summary levels; `np.median` in `feats_median_ch`; an empty channel
+  dropped; rEEG gated; the rEEG CV with `nanstd(ddof=1)`; the asymmetry without its guard; the
+  envelope SD of one sample NaN; `group_settings` without the rule; the original gate made a
+  whole-number limit; the test helpers without the rule.
+- (e') After the review: with `'reference'`, parity on every setting of the settings probe (bands
+  above, at and just below Nyquist, from 0 Hz, negative, reversed, infinite and NaN edges; the total
+  band; `SEF`; every method with three window names and, for coherence, the zero level; the
+  window lengths, overlap, `n_fft` and rules; both filter rules; the step-d1 settings): rejected
+  before any epoch exactly when `generate_all_features`, with the up-front check bypassed, raises on
+  a complete recording (the step-d1 settings never by the new check), and a feature function
+  called directly raises on missing samples (or without a pair) exactly when it raises on complete
+  samples. `np.array([1, 32])` Hz at 64 Hz is rejected after `np.array([1, 31.9999999999])` Hz (the
+  same repr) was accepted, through `generate_all_features` and a direct `main_fd` call with a gap,
+  and as the first call of a new interpreter; `[0, 20]` Hz with the original filter and an unused
+  window name with Bartlett's PSD or the periodogram are accepted. After the second review the
+  matrix covers every key each feature's calculation reads (214 settings, 1,110 cases): rEEG's
+  window name, range-window length and overlap and log-scale switch, each on rEEG's own windows and
+  on the ordinary epochs; rEEG's own window settings; coherence's `coherence_zero_alpha` and
+  `coherence_surr_iter`; the top-level epoch length, overlap and missing-data threshold; each
+  rule, the original hop rule included; the flat amplitude band left to step d1 with the original
+  filter only.
+  Without a pair, with `coherence_zero_level = 'surr'` and either rule: NaN, no surrogate, numpy's
+  global random state unchanged. A channel without any sample, each fill (`'nans'`,
+  `'zeros'`) and filter rule, for the five rEEG and four amplitude features: the other channel's
+  summaries exactly, and no filter called on samples without a finite value. 13 more planted faults
+  fail named tests: an empty rEEG window computed; the amplitude guard removed; an empty channel
+  filtered; the up-front check not called, or with the original rule too; the Nyquist edge
+  allowed; window names unchecked; the reference filter's bands checked when filtered samples are
+  given; a surrogate drawn without a pair; a cache of
+  the check keyed on the settings' repr; FD's gap shortcut before the check; the lower edge checked
+  with the original filter; the window name checked with Bartlett's PSD. 3 more: rEEG's window
+  name unchecked; rEEG's log-scale switch unchecked; a negative coherence alpha rejected. The comparison with HEAD (a) was rerun: identical.
+- (f) `tests/neural_outputs.py` and `tests/edge_cases.py` import with Python 3.7, and
+  `tests/make_reference.py main edge inputs` wrote byte-identical files with the original code's
+  environment.
+- New: `tests/test_missing_data.py`. Changed because a group's dictionary without the key now
+  means `'reference'`: `tests/test_hops.py` (the coherence pins on gaps pass the original rule and
+  are named for it; new: a pair with missing samples is left out), `tests/test_connectivity_windows.py`
+  (BSI's spectra: 6 with `'reference'`, 8 with `'original'`), `tests/test_fd_bands.py`
+  (`fd_params` passes the original rule). Also: `tests/test_params.py` (the written-out `direct()`
+  follows the rule; new settings and invalid-settings cases),
+  `tests/test_neural_eeg_features_defaults.py` (`check_tables` and `check` take the rule).
+
 ## Assumptions for review
 
 Decided with the reference package's author (25 Nov):
@@ -2024,8 +2208,8 @@ Open, to be confirmed:
   before it, at non-integer rates or other settings), and the other rows are
   NaN. Windows that would share a row raise `ValueError` (section 7).
 - Original settings stay reproducible: the old filter is selectable
-  (`params['FILTER_RULE'] = 'original'`, section 12) and the old missing-data rule will be
-  (step 5), so that results at the original settings (passed as `params`, section 5) can still
+  (`params['FILTER_RULE'] = 'original'`, section 12) and so is the old missing-data rule
+  (`params['MISSING_DATA_RULE'] = 'original'`, section 13), so that results at the original settings (passed as `params`, section 5) can still
   be reproduced and the regression tests can keep comparing them with the original NEURAL.
 - Runtime: with the settings adopted so far the fork takes 2.6 to 2.8 times as long as at the
   original settings (4.4 to 4.7 times before step 4). Is that acceptable? With 3d the 19

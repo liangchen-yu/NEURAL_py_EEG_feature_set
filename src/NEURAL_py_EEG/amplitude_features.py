@@ -77,6 +77,23 @@ def amplitude_kurtosis(data):
     return float(stats.kurtosis(values, fisher=False, bias=False))
 
 
+def _band_value(feat_name, band_samples, rule):
+    """feat_name's value for the band filtered samples of one band, under the
+    missing-data rule (params['MISSING_DATA_RULE']). 'original': the NaN
+    samples left out, as before. 'reference': the finite samples, as
+    neural_eeg_features 0.6.1 (amplitude.py): none gives NaN, and the envelope
+    SD of a single sample is 0 (its sample_sd); otherwise the same values."""
+    if rule == "reference":
+        band_samples = band_samples[np.isfinite(band_samples)]
+        if band_samples.size == 0:
+            return np.nan
+        if feat_name == "amplitude_env_SD" and band_samples.size == 1:
+            return 0.0
+    else:
+        band_samples = np.delete(band_samples, np.where(np.isnan(band_samples))[0])
+    return eval(feat_name)(band_samples)
+
+
 def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
     """Return an amplitude feature for each configured frequency band.
 
@@ -106,7 +123,10 @@ def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
                          (one unfiltered value if 'freq_bands' is empty)
 
     Note: NaN samples are removed after band filtering (if any), before the
-    feature is calculated. The filter: 'reference', that of
+    feature is calculated. With params['MISSING_DATA_RULE'] = 'reference'
+    (NEURAL_parameters.missing_data_rule; none: 'reference') all non-finite
+    samples are, a band without any sample gives NaN and the envelope SD of
+    one sample is 0, as neural_eeg_features 0.6.1. The filter: 'reference', that of
     neural_eeg_features 0.6.1 (utils.bandpass_recording); 'original', each
     epoch on its own (utils.filter_butterworth_withnans, order 5).
 
@@ -137,6 +157,22 @@ def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
 
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
     frequency_bands = params["freq_bands"]
+    rule = NEURAL_parameters.missing_data_rule(params)
+
+    # The reference missing-data rule: an epoch without a finite sample gives
+    # NaN for every band before anything is filtered (the original filter
+    # fails on it, or fills it with zeros), as neural_eeg_features 0.6.1. With
+    # the reference filter and no filtered samples the bands and infinity are
+    # checked first, as utils.bandpass_bands does, then the bands as
+    # on complete samples (utils.check_feature_settings).
+    if rule == "reference" and utils.no_finite_sample(x):
+        if NEURAL_parameters.filter_rule(params) == "reference" and utils.filter_bands(frequency_bands) and filtered is None:
+            utils.check_bandpass(utils.filter_bands(frequency_bands), Fs, len(x), "amplitude freq_bands")
+            utils.check_finite_samples(x, "x")
+        utils.check_feature_settings(feat_name, params, Fs)
+        reference_bands = NEURAL_parameters.filter_rule(params) == "reference" and utils.filter_bands(frequency_bands)
+        return np.full(len(utils.filter_bands(frequency_bands)) if reference_bands else len(frequency_bands) or 1,
+                       np.nan)
 
     if NEURAL_parameters.filter_rule(params) == "reference" and utils.filter_bands(frequency_bands):
         bands = utils.filter_bands(frequency_bands)
@@ -146,8 +182,7 @@ def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
         for band_index in range(len(bands)):
             band_samples = np.array(filtered[band_index], dtype=float)
             try:
-                band_samples = np.delete(band_samples, np.where(np.isnan(band_samples))[0])
-                band_features[band_index] = eval(feat_name)(band_samples)
+                band_features[band_index] = _band_value(feat_name, band_samples, rule)
             except:
                 raise ValueError("Feature function not found: %s" % feat_name)
         return band_features
@@ -176,8 +211,7 @@ def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
             band_samples = x.copy()
 
         try:
-            band_samples = np.delete(band_samples, np.where(np.isnan(band_samples))[0])
-            band_features[band_index] = eval(feat_name)(band_samples)
+            band_features[band_index] = _band_value(feat_name, band_samples, rule)
         except:
             raise ValueError("Feature function not found: %s" % feat_name)
 

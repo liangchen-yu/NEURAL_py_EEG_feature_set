@@ -438,6 +438,41 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   dimensions, the summaries agreeing with each other), and the 170 comparisons and the 45
   expected failures are written out, so a level lost from the fixture fails a test. Details in
   `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 6 ("Strictness since the audit").
+- **The reference package's missing-data rules, selectable** (5a; no output changes: the default
+  stays the original rules until the next change).
+  - New `params['MISSING_DATA_RULE']`: `'original'` (default) or `'reference'`; anything else
+    raises `ValueError`. The groups computed per epoch get it from `group_settings`
+    (`NEURAL_parameters.MISSING_DATA_GROUPS`); a group's dictionary without it means
+    `'reference'`, as for `HOP_RULE` and `FILTER_RULE`. A complete `params` dictionary now needs
+    the key.
+  - `'reference'`, as neural_eeg_features 0.6.1: an ordinary epoch is used by the spectral, FD and
+    amplitude features if fewer than `int(n * EPOCH_IGNORE_PRC_NANS // 100)` of its n samples are
+    missing (always with none, never with all), and the threshold must be from 0 to 100; the six
+    spectral features and FD are NaN for an epoch with any missing (or infinite) sample; the
+    amplitude features use the finite samples (the envelope SD of one is 0); connectivity leaves
+    out each pair with a missing sample in the epoch, NaN if none is left, without a threshold;
+    rEEG has no threshold, and its summaries use the finite ranges; every median is of the finite
+    values only, so `feat_st` equals `feats_median_all`; channels without any sample are kept,
+    with NaN values. On 4,061 values recorded from the reference package the largest difference
+    is 9.0e-15 relative; with the rule passed, the 54 non-IBI fixture comparisons of the input with
+    missing samples pass (the 37 expected failures at the default included).
+  - With `'reference'`, an epoch, rEEG window or channel without any finite sample is NaN before
+    anything is filtered, with either filter rule (before, with the original filter, rEEG failed on
+    such a channel, or with the `'zeros'` fill counted it as a range of 0).
+  - With `'reference'`, the settings are checked as in the reference package, once, before any
+    epoch is cut, and by each feature function before it returns NaN for missing samples or a
+    missing pair (`utils.check_feature_settings`, a pure function): a band, used window name
+    (rEEG's included), hop rule, `SEF` or rEEG log-scale switch that the calculation rejects on a
+    complete recording is rejected on any, and nothing else is. Left to a later step: the
+    spectral, FD and connectivity `method`, FD `qmax`, `coherence_zero_level`,
+    `coherence_surr_iter`, `coherence_zero_alpha` (negative values; non-numbers in a direct
+    call), `FILTER_REPLACE_ARTEFACTS`, a flat amplitude band with the original filter, and the
+    window lengths and overlaps with `HOP_RULE = 'original'`.
+  - With `'original'`, and so at the defaults, every output is identical to before, failures
+    included: coherence when missing samples leave the channels of a pair different numbers of
+    windows, BSI with a channel without data in an epoch, a recording without any sample.
+  - New: `tests/test_missing_data.py`. Details in
+    `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 13.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

@@ -310,7 +310,8 @@ def group_settings(params, group):
     """A fresh copy of one group's settings: from params, or (params=None)
     from NEURAL's own NEURAL_parameters(). With params' hop rule and, for the
     groups that filter, its filter rule, if it has them (this repository's
-    NEURAL; the original has no such settings)."""
+    NEURAL; the original has no such settings), and for the groups computed
+    per epoch its missing-data rule."""
     from NEURAL_py_EEG import NEURAL_parameters
 
     if params is None:
@@ -320,6 +321,8 @@ def group_settings(params, group):
         settings["HOP_RULE"] = params["HOP_RULE"]
     if "FILTER_RULE" in params and group in neural_outputs.FILTER_GROUPS:
         settings["FILTER_RULE"] = params["FILTER_RULE"]
+    if "MISSING_DATA_RULE" in params and group in neural_outputs.MISSING_DATA_GROUPS:
+        settings["MISSING_DATA_RULE"] = params["MISSING_DATA_RULE"]
     return settings
 
 

@@ -484,8 +484,10 @@ def connectivity_coh(
                 # The actual number of windows, and NaN for the pair if there
                 # are fewer than two, as neural_eeg_features 0.6.1 (its
                 # connectivity.py, lines 103-108). There both channels have the
-                # same length; here, where NaN are removed from each (until
-                # step 5), the shorter one counts.
+                # same length, as here with the reference missing-data rule
+                # (main_connectivity leaves out a pair with missing samples);
+                # with the original rule, which removes the NaN from each
+                # channel, the shorter one counts.
                 count = coherence_window_count(min(len(x1), len(x2)), Fs, params_st)
                 if count < 2:
                     continue
@@ -794,6 +796,21 @@ def channel_hemisphere_pairs(channel_labels):
     return ipairs.astype(int)
 
 
+def kept_pairs(x, ileft, iright, ipairs, filtered=None):
+    """x (channels x samples), the hemisphere indices ileft and iright, and
+    filtered ([band][channel], or None) reduced to the channels of the pairs
+    ipairs (2 x pairs, indices into x), in their order in x; the indices
+    renumbered to match. Used by main_connectivity with the reference
+    missing-data rule."""
+    channels = sorted(set(int(c) for c in np.ravel(ipairs)))
+    new = {c: i for i, c in enumerate(channels)}
+    renumber = lambda indices: np.array([new[int(c)] for c in indices if int(c) in new], dtype=int)  # noqa: E731
+    ipairs = np.array([renumber(ipairs[0]), renumber(ipairs[1])], dtype=int)
+    if filtered is not None:
+        filtered = [[band[c] for c in channels] for band in filtered]
+    return x[channels, :], renumber(ileft), renumber(iright), ipairs, filtered
+
+
 def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
     """
     Syntax: featx = connectivity_features(x, Fs, feat_name, params, filtered)
@@ -809,7 +826,12 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
                      see NEURAL_parameters() for examples. 'FILTER_RULE'
                      (NEURAL_parameters.filter_rule; none: 'reference') sets the
                      band filter of 'connectivity_corr' (the other features
-                     do not filter)
+                     do not filter). 'MISSING_DATA_RULE'
+                     (NEURAL_parameters.missing_data_rule; none: 'reference'):
+                     'reference', a pair with a non-finite sample in either
+                     channel of x is left out (NaN for every band if none is
+                     left), as neural_eeg_features 0.6.1; 'original', each
+                     feature leaves out the NaN samples of each channel
         filtered   - for 'connectivity_corr' with params['FILTER_RULE'] =
                      'reference' only: the band filtered samples of this epoch,
                      [band][channel] arrays cut from the filtered whole
@@ -886,7 +908,19 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
 
     N_channels, dum = x.shape
 
+    # With the reference missing-data rule each shortcut below (fewer than 2
+    # channels, no labels, no pair, no pair without missing samples) first
+    # checks the bands and window name as on a complete pair
+    # (utils.check_feature_settings). Nothing is computed and no random
+    # number drawn. With 'original', as before.
+    reference_rule = NEURAL_parameters.missing_data_rule(params) == "reference"
+
+    def check_settings():
+        if reference_rule:
+            utils.check_feature_settings(feat_name, params, Fs)
+
     if N_channels < 2:
+        check_settings()
         warnings.warn("Requires at least 2 channels", DeprecationWarning)
         return np.nan
 
@@ -902,6 +936,7 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
     # Deliberate difference from MATLAB: NaN for each band (as the Python code
     # already returned for no pairs) where MATLAB returns a scalar NaN.
     if ch_labels is None or len(ch_labels) == 0:
+        check_settings()
         warnings.warn("REQUIRED: channel names for connectivity functions.")
         return np.full(N_freq_bands, np.nan)
     ileft, iright = channel_hemispheres(ch_labels)
@@ -912,7 +947,23 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
     # values. Deliberate differences from MATLAB: NaN per band, not a scalar
     # NaN; and no warning, so inputs that worked before behave exactly as before.
     if ipairs.shape[1] == 0:
+        check_settings()
         return np.full(N_freq_bands, np.nan)
+
+    # The reference missing-data rule (params['MISSING_DATA_RULE']; none:
+    # 'reference'): a pair with a non-finite sample in either channel of this
+    # epoch is left out, as neural_eeg_features 0.6.1 (extraction.py, its valid
+    # pairs), and NaN for every band if no pair is left. Only the kept pairs'
+    # channels are passed on, so another channel (one without data, or not in
+    # a pair) cannot make a feature fail. With the original rule each feature
+    # leaves out the NaN samples of each channel, as before.
+    if reference_rule:
+        kept = [p for p in range(ipairs.shape[1]) if np.isfinite(x[ipairs[:, p], :]).all()]
+        if not kept:
+            check_settings()
+            return np.full(N_freq_bands, np.nan)
+        x, ileft, iright, ipairs, filtered = kept_pairs(x, ileft, iright, ipairs[:, kept], filtered)
+        N_channels = x.shape[0]
     try:
         if feat_name == "connectivity_coh_mean":
 

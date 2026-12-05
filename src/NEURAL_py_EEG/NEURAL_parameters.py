@@ -92,7 +92,9 @@ def check_parameters(params):
     the spectral and connectivity windows: check_windows; their FFT lengths:
     spectral_features.check_fft_length and
     connectivity_features.check_connectivity_fft_length; the hop rule:
-    check_hop_rule; the filter rule: check_filter_rule).
+    check_hop_rule; the filter rule: check_filter_rule; the missing-data
+    rule: check_missing_data_rule, and with 'reference' its threshold:
+    check_missing_data_threshold).
 
     generate_all_features calls this on the params it is given, so a mistyped
     or missing setting is reported before any feature is computed instead of
@@ -183,16 +185,69 @@ def filter_rule(settings):
     return rule
 
 
+# How missing samples (NaN) are handled, params['MISSING_DATA_RULE']:
+#   'reference': as neural_eeg_features 0.6.1 (its extraction._usable, spectral,
+#                fractal, amplitude, connectivity, reeg and _numeric.median):
+#                an ordinary epoch is used by the spectral, FD and amplitude
+#                features if fewer than int(n * EPOCH_IGNORE_PRC_NANS // 100) of
+#                its n raw samples are NaN (always with none missing, never
+#                with all); the six spectral features and FD are NaN for an
+#                epoch with any non-finite sample; connectivity leaves out each
+#                pair with a non-finite sample in the epoch, with no threshold
+#                (NaN if no pair is left); rEEG has no threshold, and its
+#                summaries use the finite ranges; the medians over epochs and
+#                channels use the finite values only; channels without any
+#                sample are kept (their values are NaN).
+#   'original':  as the original NEURAL: an epoch (or rEEG window) is used by
+#                every feature, connectivity included (all its channels
+#                together), if less than EPOCH_IGNORE_PRC_NANS percent of its
+#                samples are NaN; the features leave the NaN samples out;
+#                the tables' medians are numpy's (any NaN gives NaN); channels
+#                without any sample are dropped.
+MISSING_DATA_RULES = ('reference', 'original')
+# The groups computed per epoch: they get params['MISSING_DATA_RULE'] (group_settings).
+MISSING_DATA_GROUPS = ('spectral', 'FD', 'amplitude', 'rEEG', 'connectivity')
+
+
+def check_missing_data_rule(rule):
+    """Raise ValueError naming params['MISSING_DATA_RULE'] unless rule is in MISSING_DATA_RULES."""
+    if not isinstance(rule, str) or rule not in MISSING_DATA_RULES:
+        raise ValueError("params['MISSING_DATA_RULE'] must be 'reference' or 'original'; got %r" % (rule,))
+
+
+def missing_data_rule(settings):
+    """The missing-data rule in settings: all the settings, or those of one
+    group as group_settings gives them. 'reference' if there is none, e.g. in
+    a group's dictionary passed directly to its feature function (as for
+    HOP_RULE and FILTER_RULE)."""
+    rule = settings.get('MISSING_DATA_RULE', 'reference')
+    check_missing_data_rule(rule)
+    return rule
+
+
+def check_missing_data_threshold(value):
+    """With the reference missing-data rule: raise ValueError naming
+    params['EPOCH_IGNORE_PRC_NANS'] unless value is a number from 0 to 100
+    (percent), as neural_eeg_features 0.6.1 (config.py: max_nan_percent, from
+    0 to 100). NaN fails the comparison. With the original rule nothing is
+    checked, as before."""
+    if _kind(value) != "a number" or not 0 <= plain_number(value) <= 100:
+        raise ValueError("params['EPOCH_IGNORE_PRC_NANS'] must be from 0 to 100 percent; got %r" % (value,))
+
+
 def group_settings(params, group):
     """A copy of the settings of one group, params[group], for its feature
     function (main_spectral, main_connectivity, main_rEEG, ...). The functions
     see only their group, so the groups that compute windows get params'
-    'HOP_RULE' too, and those that filter (FILTER_GROUPS) its 'FILTER_RULE'."""
+    'HOP_RULE' too, those that filter (FILTER_GROUPS) its 'FILTER_RULE', and
+    those computed per epoch (MISSING_DATA_GROUPS) its 'MISSING_DATA_RULE'."""
     settings = copy.deepcopy(params[group])
     if group in ('spectral', 'connectivity', 'rEEG') and 'HOP_RULE' in params:
         settings['HOP_RULE'] = params['HOP_RULE']
     if group in FILTER_GROUPS and 'FILTER_RULE' in params:
         settings['FILTER_RULE'] = params['FILTER_RULE']
+    if group in MISSING_DATA_GROUPS and 'MISSING_DATA_RULE' in params:
+        settings['MISSING_DATA_RULE'] = params['MISSING_DATA_RULE']
     return settings
 
 
@@ -529,6 +584,12 @@ def NEURAL_parameters():
     # 'reference': neural_eeg_features 0.6.1's, over the whole recording (utils.bandpass_recording;
     # FILTER_REPLACE_ARTEFACTS then has no effect); 'original': the original NEURAL's, per epoch.
     params['FILTER_RULE'] = 'reference'
+
+    # How missing samples (NaN) are handled (MISSING_DATA_RULES above): 'reference', as
+    # neural_eeg_features 0.6.1 (EPOCH_IGNORE_PRC_NANS then an integer limit for the spectral,
+    # FD and amplitude features only; whole pairs left out for connectivity; finite medians;
+    # empty channels kept); 'original' (for now the default), as the original NEURAL.
+    params['MISSING_DATA_RULE'] = 'original'
 
     params['EPOCH_IGNORE_PRC_NANS'] = 50  # if epoch has â‰¥ EPOCH_IGNORE_PRC_NANS (percent) then ignore
 

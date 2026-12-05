@@ -120,7 +120,21 @@ def direct(feature, params, data=DATA):
     n_bands = generate_all_features.size_feature(feature, params)
 
     def used(x):
-        return 100 * np.count_nonzero(np.isnan(x)) / x.size < params["EPOCH_IGNORE_PRC_NANS"]
+        """Whether generate_all_features computes the feature for x (an epoch,
+        an rEEG window or, for connectivity, an epoch of every channel), by
+        params' missing-data rule, written out: with 'reference' (as
+        neural_eeg_features 0.6.1, extraction._usable) fewer missing samples
+        than the whole-number limit int(n * threshold // 100), always with none
+        missing and never with all, and no threshold for rEEG and connectivity
+        (the feature leaves out the missing values or pairs itself); with
+        'original' less than the threshold in percent, for every group."""
+        missing = np.count_nonzero(np.isnan(x))
+        if params["MISSING_DATA_RULE"] == "reference":
+            if group in ("rEEG", "connectivity"):
+                return True
+            limit = int(x.size * params["EPOCH_IGNORE_PRC_NANS"] // 100)
+            return missing < x.size and (missing == 0 or missing < limit)
+        return 100 * missing / x.size < params["EPOCH_IGNORE_PRC_NANS"]
 
     with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
         warnings.simplefilter("ignore")
@@ -187,6 +201,8 @@ CHANGED_DEFAULTS = {
     (None, "HOP_RULE"): ("original", "reference"),
     (None, "FILTER_RULE"): ("original", "reference"),
 }
+# Not yet a changed default (the default is still the original's; step 5b
+# changes it): (None, "MISSING_DATA_RULE"): ("original", "reference").
 
 
 def test_original_settings_differ_from_the_defaults_only_as_listed():
@@ -316,6 +332,15 @@ SETTINGS_CASES = [
     ("FD", {"FILTER_RULE": "original"}, DATA),
     ("rEEG_median", {"FILTER_RULE": "original"}, DATA),
     ("connectivity_corr", {"FILTER_RULE": "original"}, DATA),
+    # the reference package's missing-data rule (the 1.6 s gap of F3_C3 in DATA_NAN)
+    ("spectral_entropy", {"MISSING_DATA_RULE": "reference"}, DATA_NAN),
+    ("spectral_power", {"MISSING_DATA_RULE": "reference", "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
+    ("amplitude_env_SD", {"MISSING_DATA_RULE": "reference", "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
+    ("FD", {"MISSING_DATA_RULE": "reference"}, DATA_NAN),
+    ("rEEG_median", {"MISSING_DATA_RULE": "reference", "rEEG.EPOCH_LENGTH": None,
+                     "rEEG.EPOCH_OVERLAP": None, "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
+    ("connectivity_corr", {"MISSING_DATA_RULE": "reference"}, DATA_NAN),
+    ("connectivity_BSI", {"MISSING_DATA_RULE": "reference", "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
 ]
 
 
@@ -869,6 +894,27 @@ BAD_PARAMS = [
     ("missing filter rule", lambda p: without(p, "FILTER_RULE"), r"params\['FILTER_RULE'\] is missing"),
     ("unknown filter rule", lambda p: dict(p, FILTER_RULE="sos"),
      r"^params\['FILTER_RULE'\] must be 'reference' or 'original'; got 'sos'$"),
+    ("missing missing-data rule", lambda p: without(p, "MISSING_DATA_RULE"),
+     r"params\['MISSING_DATA_RULE'\] is missing"),
+    ("number for the missing-data rule", lambda p: dict(p, MISSING_DATA_RULE=0),
+     r"params\['MISSING_DATA_RULE'\] must be a string, not a number"),
+    ("unknown missing-data rule", lambda p: dict(p, MISSING_DATA_RULE="sos"),
+     r"^params\['MISSING_DATA_RULE'\] must be 'reference' or 'original'; got 'sos'$"),
+    ("threshold below 0 with the reference missing-data rule",
+     lambda p: dict(p, MISSING_DATA_RULE="reference", EPOCH_IGNORE_PRC_NANS=-1),
+     r"^params\['EPOCH_IGNORE_PRC_NANS'\] must be from 0 to 100 percent; got -1$"),
+    ("threshold above 100 with the reference missing-data rule",
+     lambda p: dict(p, MISSING_DATA_RULE="reference", EPOCH_IGNORE_PRC_NANS=100.5),
+     r"^params\['EPOCH_IGNORE_PRC_NANS'\] must be from 0 to 100 percent; got 100.5$"),
+    ("NaN threshold with the reference missing-data rule",
+     lambda p: dict(p, MISSING_DATA_RULE="reference", EPOCH_IGNORE_PRC_NANS=np.nan),
+     r"^params\['EPOCH_IGNORE_PRC_NANS'\] must be from 0 to 100 percent; got nan$"),
+    ("infinite threshold with the reference missing-data rule",
+     lambda p: dict(p, MISSING_DATA_RULE="reference", EPOCH_IGNORE_PRC_NANS=np.inf),
+     r"^params\['EPOCH_IGNORE_PRC_NANS'\] must be from 0 to 100 percent; got inf$"),
+    ("text threshold with the reference missing-data rule",
+     lambda p: dict(p, MISSING_DATA_RULE="reference", EPOCH_IGNORE_PRC_NANS="20"),
+     r"params\['EPOCH_IGNORE_PRC_NANS'\] must be a number, not a string"),
     ("missing FFT length", lambda p: without(p, "spectral", "n_fft"), r"params\['spectral'\]\['n_fft'\] is missing"),
     ("missing connectivity FFT length", lambda p: without(p, "connectivity", "n_fft"),
      r"params\['connectivity'\]\['n_fft'\] is missing"),

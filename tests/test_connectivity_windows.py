@@ -90,15 +90,22 @@ def test_the_original_windows_stay_selectable():
         np.testing.assert_array_equal(run([feature], restored)[3], run([feature], original)[3])
 
 
-@pytest.mark.parametrize("feature, spectra", [(BSI, 8), (COH, 3 * 4), ("connectivity_corr", 0)])
+@pytest.mark.parametrize("rule", ["reference", "original"])
+@pytest.mark.parametrize("feature, spectra", [(BSI, {"reference": 3 * 2, "original": 8}), (COH, 3 * 4),
+                                              ("connectivity_corr", 0)])
 @pytest.mark.parametrize("changes, expected", [
     ({}, (4, "blackmanharris", 75, 4096)), ({"n_fft": None}, (4, "blackmanharris", 75, None)),
     ({"method": "bartlett-PSD"}, (4, "rect", 0, 4096)), (ORIGINAL, (8, "rect", 0, None)),
     ({"L_window": 2, "window_type": "hann", "overlap": 50, "n_fft": 512}, (2, "hann", 50, 512))])
-def test_which_features_use_the_windows(feature, spectra, changes, expected, monkeypatch):
-    """BSI: one spectrum per channel; coherence: one per channel of each of the
-    three pairs, and the two of its cross spectrum, all with the same windows and
-    FFT length."""
+def test_which_features_use_the_windows(feature, spectra, changes, expected, rule, monkeypatch):
+    """BSI: one spectrum per channel of the three pairs with the reference
+    missing-data rule (only the pairs' channels are passed on), one per channel
+    (8) with the original rule; coherence: one per channel of each of the three
+    pairs, and the two of its cross spectrum; all with the same windows and FFT
+    length."""
+    if isinstance(spectra, dict):
+        spectra = spectra[rule]
+    changes = dict(changes, MISSING_DATA_RULE=rule)
     calls = []
     real = spectral_features.gen_STFT
 

@@ -104,7 +104,7 @@ every level, with values of the same kind (number, text, list or dictionary); ot
 computed. Each feature group reads its own settings (`params['spectral']`, `['amplitude']`,
 `['rEEG']`, `['FD']`, `['connectivity']`) and the epochs `params['EPOCH_LENGTH']`,
 `['EPOCH_OVERLAP']` and `['EPOCH_IGNORE_PRC_NANS']`; `params['HOP_RULE']` applies to every
-kind of window. A given `feat_set` decides which
+kind of window, `params['MISSING_DATA_RULE']` to every feature computed per epoch. A given `feat_set` decides which
 features are computed and which columns there are; `params['FEATURE_SET_ALL']` is the
 feature set when `feat_set` is not given (and orders the columns). Every requested name must
 be one of the 23 supported features (`NEURAL_parameters.SUPPORTED_FEATURES`), else
@@ -190,6 +190,25 @@ rate), the recording more than 129 samples, and no channel an infinite sample; o
 called directly check the same, for the array they are given. Any other rule raises
 `ValueError`.
 
+`params['MISSING_DATA_RULE']` selects how missing samples (NaN) are handled. The default is still
+the original NEURAL's, `'original'`: an epoch (or rEEG window) is used if less than
+`EPOCH_IGNORE_PRC_NANS` percent (50) of its samples are missing, by every feature, connectivity
+with all its channels together; the features leave the missing samples out; the tables
+`feats_median_ch` and `feats_median_all` take numpy's median, so a channel or epoch without a value
+makes them NaN; channels without any sample are dropped. `'reference'` gives the rules of
+neural_eeg_features 0.6.1: `EPOCH_IGNORE_PRC_NANS` (then from 0 to 100) becomes a whole-number
+limit of missing samples, `int(n * EPOCH_IGNORE_PRC_NANS // 100)` of an epoch's n, for the
+spectral, FD and amplitude features (an epoch without missing samples is always used); the six
+spectral features and FD are NaN for an epoch with any missing sample; connectivity leaves out each
+pair with a missing sample in the epoch, with no threshold; rEEG has no threshold and summarizes
+the finite ranges; every median uses only the finite values; channels without any sample are kept,
+with NaN values, and an epoch, rEEG window or channel without any finite sample is NaN before
+anything is filtered. A group's settings passed to a feature function without the key use
+`'reference'`. With `'reference'` the settings a feature uses are checked once, before any epoch is
+cut, and before a feature function returns NaN for missing samples, so a setting that fails on a
+complete recording fails on one with missing samples too. Step 5b will make `'reference'` the default. Details: section 13 of
+[the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
+
 One effect is temporary, until the missing-data rules change in step 5: gaps in single channels can make
 connectivity, and so a default call, fail. Missing samples are removed from each channel separately, so
 those of a pair can have different numbers of 4 s windows, and then `connectivity_coh_mean` fails
@@ -201,7 +220,9 @@ can also cause a failure: at 64 Hz, gaps at 40–48 s and 48–56 s in opposite 
 channel with data but no shared samples in the epoch starting at 40 s. With two other channels
 clean, the epoch passed the missing-data check and `connectivity_corr` failed in `hilbert`.
 The same call succeeded at 64 s / 50 % overlap. BSI and coherence with missing samples can also differ
-from neural_eeg_features 0.6.1, which leaves such a pair out.
+from neural_eeg_features 0.6.1, which leaves such a pair out. With
+`params['MISSING_DATA_RULE'] = 'reference'` passed, none of these fails: such a pair is left out
+of the epoch.
 Artefact removal marks the same samples in every retained channel, so it does not create these gaps.
 
 Across two timing runs on eight channels at 64 Hz, the 19 non-IBI features took 3.8–4.2 times

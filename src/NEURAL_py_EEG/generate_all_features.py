@@ -88,6 +88,42 @@ def check_epoch_settings(L_window, overlap, Fs):
                          % (L_window, samples, Fs))
 
 
+def epoch_is_used(x, threshold, rule):
+    """Whether an epoch x (its raw samples) is used, with the threshold
+    params['EPOCH_IGNORE_PRC_NANS'] (percent) and the missing-data rule
+    params['MISSING_DATA_RULE'].
+    'reference': as neural_eeg_features 0.6.1 (extraction._usable): with m of
+    its n samples NaN, if m < n and (m == 0 or m < int(n * threshold // 100));
+    an epoch without NaN is used even at threshold 0, one without any sample
+    never. generate_all_features applies it to the spectral, FD and amplitude
+    features (not to rEEG or connectivity).
+    'original': as the original NEURAL, if less than threshold percent of its
+    samples are NaN (100 * m / n < threshold), for every feature.
+    A NumPy threshold is converted first, as generate_all_features converts
+    every setting (NEURAL_parameters.plain_number): computed in its own type, a
+    float16 would overflow (15360 * 20) or round the percentage (19.99 to 20)."""
+    threshold = NEURAL_parameters.plain_number(threshold)
+    if rule == "original":
+        L_nans = len(np.where(np.isnan(x))[0])
+        return 100 * (L_nans / len(x)) < threshold
+    missing = np.count_nonzero(np.isnan(x))
+    limit = int(len(x) * threshold // 100)
+    return missing < len(x) and (missing == 0 or missing < limit)
+
+
+def median_over(values, rule, original):
+    """The median of values over their first axis (epochs, or channels), with
+    the missing-data rule: 'reference', of the finite values only, NaN where
+    there are none, without warnings (utils.finite_median; as
+    neural_eeg_features 0.6.1, which takes each channel's median over its
+    epochs, then the median over the channels); 'original', the function
+    original, as before: np.nanmedian, or np.median for the tables
+    feats_median_ch and feats_median_all (any NaN then gives NaN)."""
+    if rule == "reference":
+        return utils.finite_median(values, axis=0)
+    return original(values, axis=0)
+
+
 def epoch_count(N, Fs, L_window, overlap=50, window_type="rect", hop_rule="reference"):
     """
     Number of complete epochs in N samples: (N - L_epoch) // L_hop + 1, or 0
@@ -193,7 +229,8 @@ class RecordingFilters:
     params['FILTER_RULE'] = 'reference', as neural_eeg_features 0.6.1
     (extraction._RecordingFilters): each (channel, band) is filtered once, on
     first use, over the whole recording as given to generate_all_features
-    (after empty channels are dropped), in row order
+    (after empty channels are dropped, with the original missing-data rule;
+    with the reference rule an empty channel is not filtered), in row order
     (utils.bandpass_recording), and kept for every feature of the call. get
     returns it as a Series with the channel's row index, so that the epochs
     are cut from it by the same code as from the raw channel."""
@@ -217,6 +254,21 @@ def range_windows(params, Fs):
     reeg = NEURAL_parameters.plain_settings(params["rEEG"])
     return utils.gen_epoch_window(reeg["overlap"], reeg["L_window"], reeg["window_type"], Fs,
                                   hop_rule=NEURAL_parameters.hop_rule(params), hop_of="range")[:2]
+
+
+def check_reference_settings(params, feat_set, Fs):
+    """With params['MISSING_DATA_RULE'] = 'reference': raise ValueError naming
+    the setting if a band or window name of a requested feature cannot be used
+    (utils.check_feature_settings, on the settings its feature function gets).
+    generate_all_features calls it once, before any epoch is cut, as
+    neural_eeg_features 0.6.1 checks its settings once (its config dataclasses
+    and extraction._validate_recording_settings), never per epoch: an epoch
+    that missing samples keep from being computed must not skip a check that
+    a computed one makes."""
+    for feat_name in dict.fromkeys(feat_set):
+        group = feat_name.split("_")[0]
+        if group in ("spectral", "connectivity", "amplitude", "FD", "rEEG"):
+            utils.check_feature_settings(feat_name, NEURAL_parameters.group_settings(params, group), Fs)
 
 
 def check_reeg_window_settings(params, Fs=None):
@@ -390,7 +442,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          amplitude, FD and rEEG features and connectivity_corr:
                          'reference' (default, as neural_eeg_features 0.6.1: each
                          channel's whole recording, as given here after empty channels
-                         are dropped, filtered once per band and call (RecordingFilters,
+                         are dropped (original missing-data rule), filtered once per band and call (RecordingFilters,
                          utils.bandpass_recording), the epochs then cut from it by the
                          same code as the raw epochs; FILTER_REPLACE_ARTEFACTS has no
                          effect) or 'original' (each epoch, or rEEG window, filtered on
@@ -405,7 +457,28 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          infinite sample (utils.check_bandpass and
                          check_finite_samples; ValueError naming the band or channel).
                          The epochs used (EPOCH_IGNORE_PRC_NANS) are decided on the
-                         raw samples, as before. Unusable lengths and overlaps of the ordinary epochs
+                         raw samples, as before.
+                         params['MISSING_DATA_RULE'] sets how missing samples (NaN)
+                         are handled: 'original' (for now the default, as the
+                         original NEURAL: an epoch, or rEEG window, is used by every
+                         feature, connectivity included with all its channels
+                         together, if less than EPOCH_IGNORE_PRC_NANS percent of its
+                         samples are NaN; the features leave the NaN out; the tables
+                         feats_median_ch and feats_median_all take numpy's median, so
+                         any NaN there gives NaN; channels without any sample are
+                         dropped) or 'reference' (as neural_eeg_features 0.6.1:
+                         EPOCH_IGNORE_PRC_NANS, which must be from 0 to 100, gives an
+                         integer limit, int(n * EPOCH_IGNORE_PRC_NANS // 100) of an
+                         epoch's n raw samples, for the spectral, FD and amplitude
+                         features only (epoch_is_used); the six spectral features and
+                         FD are NaN for an epoch with any non-finite sample;
+                         connectivity leaves out each pair with a missing sample in
+                         the epoch, NaN if none is left; rEEG has no threshold; every
+                         median, over epochs and channels and in both tables, is of
+                         the finite values only (median_over); channels without any
+                         sample are kept, with NaN values). Each feature group gets it
+                         with its settings (NEURAL_parameters.group_settings).
+                         Unusable lengths and overlaps of the ordinary epochs
                          (check_epoch_settings, for every request) and of rEEG's
                          windows (check_reeg_window_settings, when an rEEG
                          feature is requested) raise ValueError naming the setting;
@@ -482,6 +555,11 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     else:
         NEURAL_parameters.check_parameters(params)
         params = copy.deepcopy(params)  # the caller's settings are never changed
+    # The missing-data rule, and with 'reference' its threshold (0 to 100 %),
+    # before anything else is done.
+    missing_rule = NEURAL_parameters.missing_data_rule(params)
+    if missing_rule == "reference":
+        NEURAL_parameters.check_missing_data_threshold(params["EPOCH_IGNORE_PRC_NANS"])
 
     # ---------------------------------------------------------------------
     # 1. load EEG data from .csv file
@@ -510,11 +588,14 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
         eeg_data = eeg_data.drop([ch_labels[rem]])
         ch_labels = ch_labels[ikeep]
 
-    # or remove empty channels
+    # or remove empty channels: with the original missing-data rule only; with
+    # 'reference' they are kept, and their values are NaN (as
+    # neural_eeg_features 0.6.1)
     irem = []
-    for n in range(len(ch_labels)):
-        if all(np.isnan(eeg_data[ch_labels[n]])):
-            irem.append(n)
+    if missing_rule == "original":
+        for n in range(len(ch_labels)):
+            if all(np.isnan(eeg_data[ch_labels[n]])):
+                irem.append(n)
 
     if not not irem:
         for r in range(len(irem)):
@@ -582,6 +663,10 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
             for label in ch_labels:
                 utils.check_finite_samples(eeg_data[label], label)
             filters = RecordingFilters(eeg_data, Fs)
+    # With the reference missing-data rule the bands and window names of the
+    # requested features are checked here, once, before any epoch is cut.
+    if missing_rule == "reference":
+        check_reference_settings(params, feat_set, Fs)
     # rEEG's own windows and the rows they go in (None: rEEG on the ordinary epochs)
     reeg_own_windows = reeg_windows(len(eeg_data), Fs, params) if reeg_requested else None
     if reeg_own_windows is not None:
@@ -629,11 +714,16 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
             bands = feature_filter_bands(params, feat_set[n]) if filters is not None else []
 
             for c in range(N_channels):
+                # With the reference missing-data rule a channel without a
+                # finite sample is not filtered: its epochs are not computed
+                # (below), and its values stay NaN.
+                channel_bands = [] if missing_rule == "reference" and utils.no_finite_sample(
+                    eeg_data[ch_labels[c]]) else bands
                 if own_windows:
                     x_epochs = reeg_window_samples(eeg_data[ch_labels[c]], reeg_own_windows)
                     # each band's filtered whole recording, cut by the same code
                     filtered_epochs = [reeg_window_samples(filters.get(ch_labels[c], band), reeg_own_windows)
-                                       for band in bands]
+                                       for band in channel_bands]
                 else:
                     x_epochs = overlap_epochs(
                         eeg_data[ch_labels[c]],
@@ -644,7 +734,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                     )
                     filtered_epochs = [overlap_epochs(filters.get(ch_labels[c], band), Fs, params["EPOCH_LENGTH"],
                                                       params["EPOCH_OVERLAP"], hop_rule=hop_rule)
-                                       for band in bands]
+                                       for band in channel_bands]
                 N_epochs = len(x_epochs)
 
                 if c == 0:
@@ -656,10 +746,13 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                 feats_epochs.fill(np.nan)
 
                 for e in range(N_epochs):
-                    L_nans = len(np.where(np.isnan(x_epochs[e]))[0])
-                    if (
-                        100 * (L_nans / len(x_epochs[e]))
-                        < params["EPOCH_IGNORE_PRC_NANS"]
+                    # With the reference missing-data rule, rEEG has no threshold
+                    # (as neural_eeg_features 0.6.1); its summaries use the finite
+                    # ranges. A window without a finite sample is NaN, not
+                    # computed (nor filtered): epoch_is_used rejects it.
+                    if (missing_rule == "reference" and feat_group == "rEEG"
+                            and not utils.no_finite_sample(x_epochs[e])) or epoch_is_used(
+                        x_epochs[e], params["EPOCH_IGNORE_PRC_NANS"], missing_rule
                     ):
                         # Each call gets its own copy of its group's settings
                         # (spectral_power, for one, changes the dictionary it is
@@ -667,7 +760,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                         # NEURAL_parameters().
                         group_params = NEURAL_parameters.group_settings(params, feat_group)
                         # this epoch's filtered samples, one array per band
-                        extra = {"filtered": [band_epochs[e] for band_epochs in filtered_epochs]} if bands else {}
+                        extra = {"filtered": [band_epochs[e] for band_epochs in filtered_epochs]} if channel_bands else {}
                         if feat_group == "spectral":
                             tmp = spectral_features.main_spectral(
                                 x_epochs[e], Fs, feat_set[n], group_params
@@ -691,20 +784,20 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                 else:
                     feats_per_epochs[c, :, :] = feats_epochs
                 # Median over all epochs
-                feats_channel[c, :] = np.nanmedian(feats_epochs, axis=0)
+                feats_channel[c, :] = median_over(feats_epochs, missing_rule, np.nanmedian)
             # Median over all channels
-            feat_st[feat_set[n]] = np.nanmedian(feats_channel, axis=0)
+            feat_st[feat_set[n]] = median_over(feats_channel, missing_rule, np.nanmedian)
 
             feats_median_ch = add_feat_data_to_array(
                 feats_median_ch,
-                np.median(feats_per_epochs, axis=0),
+                median_over(feats_per_epochs, missing_rule, np.median),
                 feat_pd_names,
                 feat_set[n],
                 params,
             )
             feats_median_all = add_feat_data_to_array(
                 feats_median_all,
-                np.array([np.median(feats_channel, axis=0)]),
+                np.array([median_over(feats_channel, missing_rule, np.median)]),
                 feat_pd_names,
                 feat_set[n],
                 params,
@@ -734,10 +827,14 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
             # The reference filter (connectivity_corr only): per band, the
             # epochs of each channel's filtered whole recording, cut by the
             # same code as the raw ones: [band][channel][epoch][sample]
+            # With the reference missing-data rule a channel without a finite
+            # sample is not filtered: its (NaN) samples stand for its filtered
+            # ones, and main_connectivity leaves out its pairs.
             bands = feature_filter_bands(params, feat_set[n]) if filters is not None else []
-            filtered_epochs = [np.array([overlap_epochs(filters.get(ch_labels[c], band), Fs, params["EPOCH_LENGTH"],
-                                                        params["EPOCH_OVERLAP"], hop_rule=hop_rule)
-                                         for c in range(N_channels)]) for band in bands]
+            filtered_epochs = [np.array([overlap_epochs(
+                eeg_data[ch_labels[c]] if missing_rule == "reference" and utils.no_finite_sample(eeg_data[ch_labels[c]])
+                else filters.get(ch_labels[c], band), Fs, params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"],
+                hop_rule=hop_rule) for c in range(N_channels)]) for band in bands]
 
             # B) iterate over epochs:
             feats_epochs = np.empty([N_epochs, L_feature])
@@ -745,7 +842,9 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
             for e in range(N_epochs):
                 x_ep = x_epochs[:, e, :]
                 L_nans = len(np.where(np.isnan(x_ep))[0])
-                if 100 * (L_nans / x_ep.size) < params["EPOCH_IGNORE_PRC_NANS"]:
+                # With the reference missing-data rule there is no threshold:
+                # main_connectivity leaves out each pair with missing samples.
+                if missing_rule == "reference" or 100 * (L_nans / x_ep.size) < params["EPOCH_IGNORE_PRC_NANS"]:
                     extra = {"filtered": [band_epochs[:, e, :] for band_epochs in filtered_epochs]} if bands else {}
                     tmp = connectivity_features.main_connectivity(
                         x_ep, Fs, feat_set[n], ch_labels,
@@ -753,13 +852,13 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                     )
                     feats_epochs[e, :] = tmp
             # Median over all epochs
-            feat_st[feat_set[n]] = np.nanmedian(feats_epochs, axis=0)
+            feat_st[feat_set[n]] = median_over(feats_epochs, missing_rule, np.nanmedian)
             feats_median_ch = add_feat_data_to_array(
                 feats_median_ch, feats_epochs, feat_pd_names, feat_set[n], params
             )
             feats_median_all = add_feat_data_to_array(
                 feats_median_all,
-                np.array([np.nanmedian(feats_epochs, axis=0)]),
+                np.array([median_over(feats_epochs, missing_rule, np.nanmedian)]),
                 feat_pd_names,
                 feat_set[n],
                 params,
@@ -775,10 +874,10 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                 )
 
             # and the median over all channels
-            feat_st[feat_set[n]] = np.nanmedian(feats_channel, axis=0)
+            feat_st[feat_set[n]] = median_over(feats_channel, missing_rule, np.nanmedian)
             feats_median_all = add_feat_data_to_array(
                 feats_median_all,
-                np.array([np.nanmedian(feats_channel, axis=0)]),
+                np.array([median_over(feats_channel, missing_rule, np.nanmedian)]),
                 feat_pd_names,
                 feat_set[n],
                 params,

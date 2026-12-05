@@ -7,7 +7,10 @@ params.method ('higuchi' or 'katz').
 
 These tests use the original NEURAL's per-epoch filter (FILTER_RULE
 'original', fd_params), whose band handling they check; the default since step 4
-is the reference package's filter (tests/test_feature_filter.py).
+is the reference package's filter (tests/test_feature_filter.py). They also use
+the original NEURAL's missing-data rule (MISSING_DATA_RULE 'original', in
+fd_params), which filters around NaN; with the reference rule any missing
+sample makes FD NaN (tests/test_missing_data.py).
 
 The tests of main_fd check its wiring (which kernel, with which samples)
 against fd_higuchi and fd_katz themselves; the kernels' values are checked
@@ -40,9 +43,11 @@ def signal(with_nans=False):
 
 def fd_params(**changes):
     """NEURAL's default FD settings with the original filter (FILTER_RULE
+    'original') and the original missing-data rule (MISSING_DATA_RULE
     'original'), with any changes given."""
     params = NEURAL_parameters.NEURAL_parameters()["FD"]
     params["FILTER_RULE"] = "original"
+    params["MISSING_DATA_RULE"] = "original"
     params.update(changes)
     return params
 

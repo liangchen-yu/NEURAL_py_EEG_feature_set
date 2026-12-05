@@ -347,6 +347,10 @@ def test_the_count_is_the_number_of_windows(rate, length, overlap, method):
 
 
 def coherence(x1, x2, rate, **changes):
+    """connectivity_coh_mean of the pair (x1, x2), with the default connectivity
+    settings changed as given, called directly with that group dictionary: it
+    has no MISSING_DATA_RULE, which then means 'reference' (as HOP_RULE and
+    FILTER_RULE); the tests of the original rule pass it."""
     group = dict(P.NEURAL_parameters()["connectivity"], **changes)
     with warnings.catch_warnings():
         warnings.simplefilter("error", RuntimeWarning)
@@ -387,53 +391,75 @@ def test_fewer_than_two_windows_give_nan_without_warnings(rate, group):
         assert np.isnan(coherence(x1[:n], x2[:n], rate, **group)).all()
 
 
+ORIGINAL_RULE = {"MISSING_DATA_RULE": "original"}
+
+
 @pytest.mark.parametrize("missing", [1, 100, 600])
 def test_the_shorter_channel_counts(missing):
-    """NaN samples are removed from each channel (until step 5): the order of
-    the two channels does not matter. (Bartlett windows: two in one channel and
-    one in the other.)"""
+    """With the original missing-data rule NaN samples are removed from each
+    channel: the order of the two channels does not matter. (Bartlett windows:
+    two in one channel and one in the other.)"""
     x1, x2 = np.random.default_rng(10).normal(size=(2, 1024))
     x2[300:300 + missing] = np.nan
-    assert np.isnan(coherence(x1, x2, 64, **BARTLETT_GROUP)).all()
-    assert np.isnan(coherence(x2, x1, 64, **BARTLETT_GROUP)).all()
+    assert np.isnan(coherence(x1, x2, 64, **BARTLETT_GROUP, **ORIGINAL_RULE)).all()
+    assert np.isnan(coherence(x2, x1, 64, **BARTLETT_GROUP, **ORIGINAL_RULE)).all()
 
 
 @pytest.mark.parametrize("missing, windows", [(1, 12), (64, 12), (65, 11), (600, 3), (650, 2)])
-def test_unequal_default_windows_fail_until_step_5(missing, windows):
-    """With the default windows (13 in 16 s), numpy cannot multiply the two
-    channels' spectra; with one window left in a channel it broadcasts them, and
-    the pair is NaN."""
+def test_unequal_default_windows_fail_with_the_original_rule(missing, windows):
+    """With the original missing-data rule and the default windows (13 in
+    16 s), numpy cannot multiply the two channels' spectra; with one window left
+    in a channel it broadcasts them, and the pair is NaN. Kept as the original
+    rule's behaviour (a known failure, not fixed there)."""
     x1, x2 = np.random.default_rng(10).normal(size=(2, 1024))
     x2[300:300 + missing] = np.nan
     for a, b in ((x1, x2), (x2, x1)):
         with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
-            coherence(a, b, 64)
+            coherence(a, b, 64, **ORIGINAL_RULE)
         assert "(%d,2049)" % windows in str(raised.value.__context__)
     x2[300:1005] = np.nan  # 319 samples left: one window
-    assert np.isnan(coherence(x1, x2, 64)).all() and np.isnan(coherence(x2, x1, 64)).all()
+    assert np.isnan(coherence(x1, x2, 64, **ORIGINAL_RULE)).all()
+    assert np.isnan(coherence(x2, x1, 64, **ORIGINAL_RULE)).all()
+
+
+@pytest.mark.parametrize("missing", [1, 64, 65, 600, 650, 1024])
+@pytest.mark.parametrize("rate", [64, 63.93, 127.99])
+def test_a_pair_with_missing_samples_is_left_out(missing, rate):
+    """The reference missing-data rule (here because the group has no rule):
+    the pair is left out of the epoch, as neural_eeg_features 0.6.1, so its
+    only pair gives NaN in every band, without an error or a warning, in
+    either order; whole, it has values."""
+    x1, x2 = np.random.default_rng(10).normal(size=(2, math.floor(16 * rate)))
+    assert np.isfinite(coherence(x1, x2, rate)).all()
+    x2[300:300 + missing] = np.nan
+    for a, b in ((x1, x2), (x2, x1)):
+        assert np.isnan(coherence(a, b, rate)).all() and np.shape(coherence(a, b, rate)) == (4,)
 
 
 @pytest.mark.parametrize("rate, spare", [(64, 0), (64.1, 1), (63.5, 6), (63.93, 11), (99.9, 11), (127.99, 12)])
-def test_equal_counts_of_shifted_windows_until_step_5(rate, spare):
-    """Where a 16 s epoch has samples to spare, losing that many in one channel
-    leaves both with 13 windows, which no longer line up after the gap: coherence
-    has a value (the reference package leaves the pair out). So do gaps of the
-    same length at different places. One sample more, and it fails."""
+def test_equal_counts_of_shifted_windows_with_the_original_rule(rate, spare):
+    """With the original missing-data rule: where a 16 s epoch has samples to
+    spare, losing that many in one channel leaves both with 13 windows, which no
+    longer line up after the gap: coherence has a value (the reference rule
+    leaves the pair out: test_a_pair_with_missing_samples_is_left_out). So do
+    gaps of the same length at different places. One sample more, and it
+    fails."""
     x1, x2 = np.random.default_rng(11).normal(size=(2, math.floor(16 * rate)))
-    clean, short = coherence(x1, x2, rate), x2.copy()
+    clean, short = coherence(x1, x2, rate, **ORIGINAL_RULE), x2.copy()
     if spare:
         short[300:300 + spare] = np.nan
-        assert np.isfinite(coherence(x1, short, rate)).all() and (coherence(x1, short, rate) != clean).any()
+        assert np.isfinite(coherence(x1, short, rate, **ORIGINAL_RULE)).all()
+        assert (coherence(x1, short, rate, **ORIGINAL_RULE) != clean).any()
     short[300:301 + spare] = np.nan
     with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
-        coherence(x1, short, rate)
+        coherence(x1, short, rate, **ORIGINAL_RULE)
     # exactly the unequal window counts (13 and 12), not any error wrapped in the same message
     cause = raised.value.__context__
     assert type(cause) is ValueError, repr(cause)
     assert "operands could not be broadcast together with shapes (13,2049) (12,2049)" in str(cause), repr(cause)
     assert "gen_cross_spectrum" in [frame.name for frame in traceback.extract_tb(cause.__traceback__)]
     x1[600:601 + spare] = np.nan
-    assert np.isfinite(coherence(x1, short, rate)).all()
+    assert np.isfinite(coherence(x1, short, rate, **ORIGINAL_RULE)).all()
 
 
 @pytest.mark.parametrize("kind", [np.int16, np.uint16, np.int32, np.uint32, np.int64, np.uint64, np.float64])
@@ -528,18 +554,21 @@ def test_original_settings_select_the_original_rule():
 def test_group_settings():
     """The groups that compute windows get the rule; a copy, the given one is
     not changed. A group's own dictionary has none. (The groups that filter
-    also get the filter rule, tests/test_feature_filter.py.)"""
+    also get the filter rule, tests/test_feature_filter.py, and all five the
+    missing-data rule, tests/test_missing_data.py.)"""
     for rule in P.HOP_RULES:
         params = settings(HOP_RULE=rule)
         before = copy.deepcopy(params)
         filter_rule = {"FILTER_RULE": params["FILTER_RULE"]}
+        missing_rule = {"MISSING_DATA_RULE": params["MISSING_DATA_RULE"]}
         for group in ("spectral", "connectivity", "rEEG"):
             given = P.group_settings(params, group)
-            expected = dict(params[group], HOP_RULE=rule, **(filter_rule if group in P.FILTER_GROUPS else {}))
+            expected = dict(params[group], HOP_RULE=rule, **(filter_rule if group in P.FILTER_GROUPS else {}),
+                            **missing_rule)
             assert given == expected and given is not params[group]
             given["freq_bands"].append("changed")
         for group in ("amplitude", "FD"):
-            assert P.group_settings(params, group) == dict(params[group], **filter_rule)
+            assert P.group_settings(params, group) == dict(params[group], **filter_rule, **missing_rule)
         assert params == before and not any("HOP_RULE" in v for v in params.values() if isinstance(v, dict))
     assert P.hop_rule({}) == P.hop_rule(P.NEURAL_parameters()["spectral"]) == "reference"
 

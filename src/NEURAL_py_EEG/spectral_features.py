@@ -587,6 +587,11 @@ def main_spectral(x, Fs, feat_name, params=None):
     Outputs:
         featx  - feature at each frequency band
 
+    Missing samples, params['MISSING_DATA_RULE'] (NEURAL_parameters.
+    missing_data_rule; none: 'reference'): with 'reference', any non-finite
+    sample of x gives NaN for every band (as neural_eeg_features 0.6.1); with
+    'original', the NaN samples are left out, as before.
+
     Example:
         import utils
         import spectral_features
@@ -621,6 +626,18 @@ def main_spectral(x, Fs, feat_name, params=None):
     check_spectral_windows(feat_name, params, Fs)
     check_fft_length(feat_name, params, Fs)
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
+
+    # The reference missing-data rule (params['MISSING_DATA_RULE']; none:
+    # 'reference'): any non-finite sample makes every value of the epoch NaN,
+    # as neural_eeg_features 0.6.1 (spectral.py, spectral_features). With the
+    # original rule the NaN samples are left out, as before. The bands and
+    # window name are checked first (utils.check_feature_settings).
+    if NEURAL_parameters.missing_data_rule(params) == "reference" and not np.isfinite(
+            np.asarray(x, dtype=float)).all():
+        utils.check_feature_settings(feat_name, params, Fs)
+        if feat_name == "spectral_edge_frequency":
+            return np.nan
+        return np.full(len(params["freq_bands"]), np.nan)
 
     try:
         if feat_name == "spectral_relative_power":
