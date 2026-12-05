@@ -459,14 +459,8 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          The epochs used (EPOCH_IGNORE_PRC_NANS) are decided on the
                          raw samples, as before.
                          params['MISSING_DATA_RULE'] sets how missing samples (NaN)
-                         are handled: 'original' (for now the default, as the
-                         original NEURAL: an epoch, or rEEG window, is used by every
-                         feature, connectivity included with all its channels
-                         together, if less than EPOCH_IGNORE_PRC_NANS percent of its
-                         samples are NaN; the features leave the NaN out; the tables
-                         feats_median_ch and feats_median_all take numpy's median, so
-                         any NaN there gives NaN; channels without any sample are
-                         dropped) or 'reference' (as neural_eeg_features 0.6.1:
+                         are handled: 'reference' (default since step 5, with
+                         EPOCH_IGNORE_PRC_NANS 20, as neural_eeg_features 0.6.1:
                          EPOCH_IGNORE_PRC_NANS, which must be from 0 to 100, gives an
                          integer limit, int(n * EPOCH_IGNORE_PRC_NANS // 100) of an
                          epoch's n raw samples, for the spectral, FD and amplitude
@@ -476,7 +470,14 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          the epoch, NaN if none is left; rEEG has no threshold; every
                          median, over epochs and channels and in both tables, is of
                          the finite values only (median_over); channels without any
-                         sample are kept, with NaN values). Each feature group gets it
+                         sample are kept, with NaN values) or 'original' (as the
+                         original NEURAL, whose threshold was 50: an epoch, or rEEG
+                         window, is used by every feature, connectivity included with
+                         all its channels together, if less than EPOCH_IGNORE_PRC_NANS
+                         percent of its samples are NaN; the features leave the NaN
+                         out; the tables feats_median_ch and feats_median_all take
+                         numpy's median, so any NaN there gives NaN; channels without
+                         any sample are dropped). Each feature group gets it
                          with its settings (NEURAL_parameters.group_settings).
                          Unusable lengths and overlaps of the ordinary epochs
                          (check_epoch_settings, for every request) and of rEEG's

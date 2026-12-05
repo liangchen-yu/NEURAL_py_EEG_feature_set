@@ -3,7 +3,8 @@
 > **About this version:** NEURAL_py by Brian M. Murphy and John M. O'Toole
 > (UCC, BSD-3-Clause), forked at commit 78c9425 and updated to work with
 > current Python libraries (pandas 3, SciPy 1.13+, pyedflib 0.1.41+).
-> Regression tests show it gives the same results as the original code.
+> Regression tests show that, with the original settings passed, it gives the results of the
+> original code with the corrections listed under [Maintenance](#maintenance).
 > Used for INFANT neural-eeg-ui project. Details, tested versions and install
 > notes: see [Maintenance](#maintenance).
 
@@ -117,7 +118,9 @@ The top-level `FREQ_BANDS` and `FILTER_REPLACE_ARTEFACTS` are not read by
 `generate_all_features`; they only give the groups their defaults inside
 `NEURAL_parameters()`. Assigning a new value to them (`params['FREQ_BANDS'] = [...]`) therefore
 changes nothing; change a group's own `freq_bands` or `FILTER_REPLACE_ARTEFACTS` instead (a
-group's `FILTER_REPLACE_ARTEFACTS` acts only with the original filter, `FILTER_RULE = 'original'`).
+group's `FILTER_REPLACE_ARTEFACTS` acts only with the original filter, `FILTER_RULE = 'original'`,
+and with the default missing-data rule only for the amplitude and rEEG features: FD and
+`connectivity_corr` then never filter an epoch or a pair with a missing sample).
 In `NEURAL_parameters()`, though, the spectral, amplitude and connectivity
 `freq_bands` are the very list `FREQ_BANDS`, so editing that list in place
 (`params['FREQ_BANDS'][0][1] = 3`) changes those three groups' bands (not rEEG's band, FD's
@@ -129,7 +132,7 @@ or `EEG_DATA_DIR_CSV` (the sampling rate after preprocessing is the `Fs_new` arg
 `preprocessing_EEG.main_preprocessing`, default 64 Hz; the montage is that of
 `utils.set_bi_montage`).
 
-Steps 3 and 4 of the changes to match neural_eeg_features 0.6.1 changed several defaults of the
+Steps 3 to 5 of the changes to match neural_eeg_features 0.6.1 changed several defaults of the
 original NEURAL (commit 78c9425) to that package's (see
 `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`): the ordinary epochs are 16 s with
 75 % overlap, one every 4 s (`params['EPOCH_LENGTH']` and `['EPOCH_OVERLAP']`; before: 64 s
@@ -190,40 +193,40 @@ rate), the recording more than 129 samples, and no channel an infinite sample; o
 called directly check the same, for the array they are given. Any other rule raises
 `ValueError`.
 
-`params['MISSING_DATA_RULE']` selects how missing samples (NaN) are handled. The default is still
-the original NEURAL's, `'original'`: an epoch (or rEEG window) is used if less than
-`EPOCH_IGNORE_PRC_NANS` percent (50) of its samples are missing, by every feature, connectivity
-with all its channels together; the features leave the missing samples out; the tables
-`feats_median_ch` and `feats_median_all` take numpy's median, so a channel or epoch without a value
-makes them NaN; channels without any sample are dropped. `'reference'` gives the rules of
-neural_eeg_features 0.6.1: `EPOCH_IGNORE_PRC_NANS` (then from 0 to 100) becomes a whole-number
-limit of missing samples, `int(n * EPOCH_IGNORE_PRC_NANS // 100)` of an epoch's n, for the
-spectral, FD and amplitude features (an epoch without missing samples is always used); the six
-spectral features and FD are NaN for an epoch with any missing sample; connectivity leaves out each
-pair with a missing sample in the epoch, with no threshold; rEEG has no threshold and summarizes
-the finite ranges; every median uses only the finite values; channels without any sample are kept,
-with NaN values, and an epoch, rEEG window or channel without any finite sample is NaN before
-anything is filtered. A group's settings passed to a feature function without the key use
-`'reference'`. With `'reference'` the settings a feature uses are checked once, before any epoch is
-cut, and before a feature function returns NaN for missing samples, so a setting that fails on a
-complete recording fails on one with missing samples too. Step 5b will make `'reference'` the default. Details: section 13 of
+`params['MISSING_DATA_RULE']` selects how missing samples (NaN) are handled. Step 5 made the rules
+of neural_eeg_features 0.6.1 the default, `'reference'`, with `params['EPOCH_IGNORE_PRC_NANS'] = 20`
+(before: `'original'` and 50). `EPOCH_IGNORE_PRC_NANS` (from 0 to 100) is then a whole-number limit
+of missing samples, `int(n * EPOCH_IGNORE_PRC_NANS // 100)` of an epoch's n, for the spectral, FD
+and amplitude features: an epoch is used if fewer samples are missing (an epoch without missing
+samples always). The six spectral features and FD are NaN for an epoch with any missing sample;
+connectivity leaves out each pair with a missing sample in the epoch, with no threshold (NaN if no
+pair is left); rEEG has no threshold and summarizes the finite ranges; every median uses only the
+finite values; channels without any sample are kept, with NaN values, and an epoch, rEEG window or
+channel without any finite sample is NaN before anything is filtered. A group's settings passed to
+a feature function without the key use `'reference'`. The settings a feature uses are checked once,
+before any epoch is cut, and before a feature function returns NaN for missing samples, so a
+setting that fails on a complete recording fails on one with missing samples too. `'original'`
+keeps the original NEURAL's rule: an epoch (or rEEG window) is used if less than
+`EPOCH_IGNORE_PRC_NANS` percent (50 in the original) of its samples are missing, by every
+feature, connectivity with all its channels together; the features leave the missing samples out;
+the tables `feats_median_ch` and `feats_median_all` take numpy's median, so a channel or epoch
+without a value makes them NaN; channels without any sample are dropped. Details: section 13 of
 [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
-One effect is temporary, until the missing-data rules change in step 5: gaps in single channels can make
-connectivity, and so a default call, fail. Missing samples are removed from each channel separately, so
-those of a pair can have different numbers of 4 s windows, and then `connectivity_coh_mean` fails
-(`Feature function not found`): at 64 Hz one missing sample in one channel of a pair is enough (12 windows and
-13); at 64.1 Hz losing one leaves both 13. A gap that fills an epoch in one channel also makes BSI and
-correlation fail (with three or more channels; with two, such an epoch is skipped; correlation, since
-step 4, in `signal.hilbert`, as the pair has no sample left). Staggered gaps
-can also cause a failure: at 64 Hz, gaps at 40–48 s and 48–56 s in opposite channels of a pair left each
-channel with data but no shared samples in the epoch starting at 40 s. With two other channels
-clean, the epoch passed the missing-data check and `connectivity_corr` failed in `hilbert`.
-The same call succeeded at 64 s / 50 % overlap. BSI and coherence with missing samples can also differ
-from neural_eeg_features 0.6.1, which leaves such a pair out. With
-`params['MISSING_DATA_RULE'] = 'reference'` passed, none of these fails: such a pair is left out
-of the epoch.
-Artefact removal marks the same samples in every retained channel, so it does not create these gaps.
+With the reference rules a recording with gaps gives more NaN epochs than before: an epoch
+(spectral features, FD) or a pair (connectivity) with any missing sample is left out, and an
+amplitude epoch from 20 % missing instead of 50 %. Artefact removal marks the same samples in every retained
+channel, so every epoch that touches an artefact is NaN for the spectral features, FD and
+connectivity: on the artefacts test recording, 35 of 72 epochs instead of 16, and 21 for the
+amplitude features; rEEG is unchanged. Channels that preprocessing removed (all NaN) are now kept,
+as NaN rows. `EPOCH_IGNORE_PRC_NANS` no longer affects connectivity or rEEG.
+With `'original'` the original rule's failures stay, also with the new windows: missing samples are
+removed from each channel separately, so the two channels of a pair can have different numbers of
+4 s windows, and then `connectivity_coh_mean` fails (`Feature function not found`); at 64 Hz one
+missing sample in one channel of a pair is enough (12 windows and 13). A gap that fills an epoch in
+one channel also makes BSI and correlation fail (with three or more channels; with two, such an
+epoch is skipped), and so do staggered gaps that leave a pair no shared samples (correlation, in
+`signal.hilbert`).
 
 Across two timing runs on eight channels at 64 Hz, the 19 non-IBI features took 3.8–4.2 times
 as long as at the original settings for 300 s of data, and 3.4–4.6 times as long for 60 min
@@ -231,25 +234,30 @@ as long as at the original settings for 300 s of data, and 3.4–4.6 times as lo
 took 4.4 times as long for 300 s (single runs 3.9–5.3) and 4.0 times for 60 min. With the connectivity
 windows too they took 4.7 times as long for 300 s (4.4 times without the connectivity
 windows, in the same runs) and 4.1 times for 60 min (3.8). With all the defaults (the whole-recording
-filter of step 4 too, which is faster than the per-epoch one) they take 2.8 times as long for 300 s and
-2.6 times for 60 min (4.7 and 4.4 times with the per-epoch filter, in the same runs). `connectivity_corr`
+filter of step 4 too, which is faster than the per-epoch one) they took 2.8 times as long for 300 s and
+2.6 times for 60 min (4.7 and 4.4 times with the per-epoch filter, in the same runs); with the
+missing-data rules of step 5 they take 2.7 and 2.6 times, unchanged on recordings without gaps. `connectivity_corr`
 then needs more memory: a peak of 434 MB for 60 min of 8 channels (88 MB with the per-epoch filter).
-The paired timings are in sections 8, 9, 11 and 12 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
+The paired timings are in sections 8, 9, 11, 12 and 13 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
 These lines restore the original values of the
-settings that steps 3 and 4 changed:
+settings that steps 3 to 5 changed:
 ```
   params = NEURAL_parameters.NEURAL_parameters()
   params['EPOCH_LENGTH'], params['EPOCH_OVERLAP'] = 64, 50
   params['HOP_RULE'] = 'original'
   params['FILTER_RULE'] = 'original'  # the original per-epoch filters
+  params['MISSING_DATA_RULE'], params['EPOCH_IGNORE_PRC_NANS'] = 'original', 50
   params['spectral'].update(L_window=2, overlap=50, window_type='hamm', n_fft=None)
   params['connectivity'].update(method='bartlett-PSD', L_window=8, overlap=75, window_type='hamm', n_fft=None)
   # rEEG: the four common bands, on the ordinary epochs
   params['rEEG'].update(freq_bands=[[0.5, 4], [4, 7], [7, 13], [13, 30]], EPOCH_LENGTH=None, EPOCH_OVERLAP=None)
 ```
 The tests pass all of the original settings, written out in `tests/neural_outputs.py`
-(`original_settings()`), to compare with the original NEURAL.
+(`original_settings()`), to compare with the original NEURAL. These restore the original
+settings, not the original's exact outputs: the corrections of definition (the removed features,
+bias-corrected skewness and kurtosis, independent band bins, complete epochs only; see
+[Maintenance](#maintenance)) still apply.
 
 Artefact removal follows `REMOVE_ART` (default 1, on), as in MATLAB NEURAL;
 `preprocessing_EEG.main_preprocessing(file, remove_art=False)` turns it off for
@@ -446,7 +454,7 @@ places where the Python port did not do what MATLAB NEURAL does. Regression test
 the original code (commit
 [78c9425](https://github.com/BrianMur92/NEURAL_py_EEG_feature_set/commit/78c94258e4a3e6504e469f418443c78926e1a6be)).
 Default parameters are those of the original, except those changed to match
-neural_eeg_features 0.6.1 (steps 3 and 4, below; the original settings can be passed as `params`).
+neural_eeg_features 0.6.1 (steps 3 to 5, below; the original settings can be passed as `params`).
 Results differ from the original only:
 
 - for `spectral_diff`, by design: it includes the fix of MATLAB commit a279ddd (2020-04-23),
@@ -717,8 +725,10 @@ reference values for each group.
   `tests/test_neural_eeg_features_defaults.py` compares this repository's
   defaults with them, per feature, input and level; the comparisons that
   cannot pass until a later change of the steps to match it are strict
-  expected failures naming that change. The reference package is not needed
-  to run the tests.
+  expected failures naming that change. At the defaults 19 of the 23
+  features match it on the tested recordings (all but IBI): 162 of the 170
+  comparisons pass, and the 8 IBI summaries wait for step 6. The reference
+  package is not needed to run the tests.
 
 **Tested versions** (native, Windows 11, Python 3.14.7; historical: all 28 tests of the suite at that time passed)
 

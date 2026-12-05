@@ -85,6 +85,7 @@ def test_the_original_windows_stay_selectable():
     restored = params_with(**ORIGINAL)
     restored["HOP_RULE"] = "original"
     restored["FILTER_RULE"] = "original"
+    restored["MISSING_DATA_RULE"], restored["EPOCH_IGNORE_PRC_NANS"] = "original", 50
     restored["EPOCH_LENGTH"], restored["EPOCH_OVERLAP"] = 64, 50
     for feature in CONNECTIVITY:
         np.testing.assert_array_equal(run([feature], restored)[3], run([feature], original)[3])

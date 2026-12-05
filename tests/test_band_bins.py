@@ -389,22 +389,29 @@ def test_band_features_need_freq_bands(name):
 
 
 def test_generate_all_features_reports_the_band():
-    """Through the usual pipeline the error names the band too."""
+    """Through the usual pipeline the error names the band too: at the
+    defaults the check of the settings before any feature (it runs with the
+    reference package's missing-data rule, the default since 5b) names it by
+    its key; with the original rule the feature's own check, as before."""
     data = {"eeg_data": __import__("pandas").DataFrame(signals().T, columns=LABELS), "Fs": FS,
             "ch_labels": list(LABELS)}
     original = NEURAL_parameters.NEURAL_parameters
+    messages = {"reference": r"^params\['spectral'\]\['freq_bands'\]\[1\] \[40, 50\] Hz: the upper edge must be "
+                             r"below the Nyquist frequency \(32 Hz\)",
+                "original": r"^spectral freq_bands\[1\] \[40, 50\] Hz"}
+    for rule, message in messages.items():
+        def params_with_bad_band():
+            params = original()
+            params["spectral"]["freq_bands"] = [[0.5, 4], [40, 50]]
+            params["MISSING_DATA_RULE"] = rule
+            return params
 
-    def params_with_bad_band():
-        params = original()
-        params["spectral"]["freq_bands"] = [[0.5, 4], [40, 50]]
-        return params
-
-    NEURAL_parameters.NEURAL_parameters = params_with_bad_band
-    try:
-        with pytest.raises(ValueError, match=r"spectral freq_bands\[1\] \[40, 50\] Hz"):
-            generate_all_features.generate_all_features(data, feat_set=["spectral_flatness"])
-    finally:
-        NEURAL_parameters.NEURAL_parameters = original
+        NEURAL_parameters.NEURAL_parameters = params_with_bad_band
+        try:
+            with pytest.raises(ValueError, match=message):
+                generate_all_features.generate_all_features(data, feat_set=["spectral_flatness"])
+        finally:
+            NEURAL_parameters.NEURAL_parameters = original
 
 
 # ---------------------------------------------------------------------------

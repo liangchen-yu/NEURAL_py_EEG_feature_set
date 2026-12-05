@@ -23,12 +23,14 @@ An expected failure accepts only:
   tolerance), and NEURAL's values are the frozen ones (MISMATCH_VALUES, in
   tests/neural_eeg_features_mismatch_values.json), within the tolerance. Any
   other mismatch of an expected failure is ChangedMismatch.
-- KnownExtractorFailure: the one known error of NEURAL on these inputs
-  (KNOWN_FAILURES), matched exactly, for its own comparisons only.
+- KnownExtractorFailure: a known error of NEURAL on these inputs, listed in
+  KNOWN_FAILURES, matched exactly, for its own comparisons only (none since
+  step 5; the mechanism is kept and tested with a planted entry).
 Any other error of generate_all_features, an AssertionError raised inside it
 included, is ExtractorError. The comparisons (MANIFEST, 170) and which of them
-are expected failures (45) are written out here too, independently of the
-fixture, so that an entry lost from or added to the fixture fails a test.
+are expected failures (8, all for step 6) are written out here too,
+independently of the fixture, so that an entry lost from or added to the
+fixture fails a test.
 """
 import collections
 import contextlib
@@ -67,26 +69,10 @@ CHANGES = {
     "6": "step 6 (burst detector and IBI features)",
 }
 ORDER = list(CHANGES)
-DONE = {"3c", "3d", "3e", "3f", "4"}  # the changes made so far; each commit of step 3 and later adds its own
+DONE = {"3c", "3d", "3e", "3f", "4", "5"}  # the changes made so far; each commit of step 3 and later adds its own
 # The default missing-data rule (params['MISSING_DATA_RULE']), written out: it
 # decides how check_tables checks the medians (test_the_missing_data_rule_is_the_default).
-MISSING_DATA_RULE = "original"
-
-
-# Comparisons that already pass although NEURAL and the reference package still
-# treat the input's NaN differently (step 5), because a median hides it. The per-channel
-# and per-epoch comparisons of these features differ and stay expected failures.
-# - spectral_edge_frequency: 11 channel-epochs have an edge frequency here and NaN in
-#   the reference package, which changes the per-channel median of one channel only,
-#   F4_C4 (26.977 Hz here, 26.984 there), and neither value is one of the two middle
-#   ones of the 8 channels, whose mean is the summary (27.0547 Hz).
-# - amplitude_kurtosis (step 4): every value that both have is equal; two epochs of
-#   F4_C4 (starting at 108 and 124 s) have a value here and NaN in the reference
-#   package (its 20 % rule), which changes F4_C4's per-channel median in the delta band
-#   only (2.882629 here, 2.826561 there); F4_C4 ranks 2nd of 8 in both, so it is not
-#   one of the two middle channels, whose mean is the summary (2.923501).
-STEP_5_HIDDEN = {("64 Hz with missing samples", "spectral_edge_frequency", "summary"),
-                 ("64 Hz with missing samples", "amplitude_kurtosis", "summary")}
+MISSING_DATA_RULE = "reference"
 
 
 def needs(feature, case):
@@ -144,24 +130,24 @@ class ChangedMismatch(RuntimeError):
 # (input, feature): (exception type, message, function and exception that
 # cause it, the change that removes it). Only these errors become
 # KnownExtractorFailure (an expected failure); any other error is an error.
-KNOWN_FAILURES = {
-    ("64 Hz with missing samples", "connectivity_coh_mean"): (
-        ValueError, "Feature function not found: connectivity_coh_mean", "gen_cross_spectrum", ValueError,
-        "operands could not be broadcast together with shapes (11,2049) (13,2049)", "5"),
-}
+# Empty since step 5: its one entry, coherence on the input with missing
+# samples (ValueError "Feature function not found: connectivity_coh_mean",
+# caused in gen_cross_spectrum by "operands could not be broadcast together
+# with shapes (11,2049) (13,2049)"), passes since the reference missing-data
+# rule is the default (5b). test_a_known_failure_is_matched_exactly keeps the
+# mechanism tested.
+KNOWN_FAILURES = {}
 
 
 def known_failure(case, feature, error):
     """KnownExtractorFailure if error is exactly the known failure of
-    (case, feature): NaN samples removed separately from the two channels of a
-    pair leave them different numbers of windows, which gen_cross_spectrum
-    cannot multiply (7 and 8 with 64 s epochs); reported by main_connectivity
-    as "Feature function not found". Between 3d and 3f (16 s epochs, 8 s
-    windows) the numbers were 1 and 2, which numpy broadcasts, and since the hop
-    change such a pair was NaN: values that differed from the reference
-    package's. With 3f's 4 s windows (11 and 13 in these inputs' first such
-    epoch, matched exactly) the error is back. The reference package excludes a
-    pair with NaN from that epoch (step 5)."""
+    (case, feature) in KNOWN_FAILURES: its type and message, and its cause's
+    type, message and function. Before step 5 this was coherence on the input
+    with missing samples: NaN samples removed separately from the two channels
+    of a pair left them different numbers of windows (11 and 13 with 3f's 4 s
+    windows), which gen_cross_spectrum cannot multiply; reported by
+    main_connectivity as "Feature function not found". The reference package
+    excludes a pair with NaN from that epoch, as NEURAL does since 5b."""
     known = KNOWN_FAILURES.get((case, feature))
     if known is None:
         return None
@@ -232,15 +218,13 @@ ORDINARY_EPOCHS = {"64 Hz": 72, "256 Hz": 29, "64 Hz with missing samples": 45}
 
 # Each expected mismatch exactly as it is (Mismatch: values compared, finite here
 # and NaN in the reference package, NaN here and finite there, both finite and
-# outside the tolerance). Measured at step 4 (f261855); the smallest difference
-# counted is over 30,000 times the tolerance (36,192, spectral_entropy per
-# channel, where it was measured; environment-dependent) and the largest not
-# counted under 1e-5 of it (3.7e-6), so the counts do not depend on the
-# platform. NEURAL's values themselves
-# are frozen too (MISMATCH_VALUES), and compared within the tolerance. A change
-# that alters a count or a value fails (ChangedMismatch) until both are updated
-# with it. The two connectivity_coh_mean comparisons on the input with NaN are
-# KNOWN_FAILURES.
+# outside the tolerance). Since step 5 only the 8 IBI summaries remain (step 6):
+# NEURAL has no burst detector yet (NaN), the reference package has a value.
+# Measured at step 4 (f261855), when 43 entries were frozen; the 35 that waited
+# for step 5 were removed when it was done (5b), and pass since. NEURAL's values
+# themselves are frozen too (MISMATCH_VALUES), and compared within the
+# tolerance. A change that alters a count or a value fails (ChangedMismatch)
+# until both are updated with it.
 EXPECTED_MISMATCHES = {
     # step 6: NEURAL has no burst detector yet (NaN), the reference package a value
     ("64 Hz", "IBI_length_max", "summary"): (1, 0, 1, 0),
@@ -251,47 +235,9 @@ EXPECTED_MISMATCHES = {
     (WITH_NAN, "IBI_length_median", "summary"): (1, 0, 1, 0),
     (WITH_NAN, "IBI_burst_prc", "summary"): (1, 0, 1, 0),
     (WITH_NAN, "IBI_burst_number", "summary"): (1, 0, 1, 0),
-    # step 5: per epoch, values here where the reference package's rules give NaN
-    # (11 channel-epochs for the spectral features and FD, 2 for the amplitude
-    # features), and so other medians; connectivity: pairs with NaN kept here
-    (WITH_NAN, "spectral_power", "summary"): (4, 0, 0, 4),
-    (WITH_NAN, "spectral_power", "per_channel"): (32, 0, 0, 12),
-    (WITH_NAN, "spectral_power", "epochs"): (1440, 44, 0, 0),
-    (WITH_NAN, "spectral_relative_power", "summary"): (4, 0, 0, 3),
-    (WITH_NAN, "spectral_relative_power", "per_channel"): (32, 0, 0, 10),
-    (WITH_NAN, "spectral_relative_power", "epochs"): (1440, 44, 0, 0),
-    (WITH_NAN, "spectral_flatness", "summary"): (4, 0, 0, 3),
-    (WITH_NAN, "spectral_flatness", "per_channel"): (32, 0, 0, 10),
-    (WITH_NAN, "spectral_flatness", "epochs"): (1440, 44, 0, 0),
-    (WITH_NAN, "spectral_diff", "summary"): (4, 0, 0, 2),
-    (WITH_NAN, "spectral_diff", "per_channel"): (32, 0, 0, 9),
-    (WITH_NAN, "spectral_diff", "epochs"): (1440, 44, 0, 0),
-    (WITH_NAN, "spectral_entropy", "summary"): (4, 0, 0, 2),
-    (WITH_NAN, "spectral_entropy", "per_channel"): (32, 0, 0, 9),
-    (WITH_NAN, "spectral_entropy", "epochs"): (1440, 44, 0, 0),
-    (WITH_NAN, "spectral_edge_frequency", "per_channel"): (8, 0, 0, 1),
-    (WITH_NAN, "spectral_edge_frequency", "epochs"): (360, 11, 0, 0),
-    (WITH_NAN, "FD", "summary"): (1, 0, 0, 1),
-    (WITH_NAN, "FD", "per_channel"): (8, 0, 0, 3),
-    (WITH_NAN, "FD", "epochs"): (360, 11, 0, 0),
-    (WITH_NAN, "amplitude_skew", "summary"): (4, 0, 0, 3),
-    (WITH_NAN, "amplitude_skew", "per_channel"): (32, 0, 0, 4),
-    (WITH_NAN, "amplitude_skew", "epochs"): (1440, 8, 0, 0),
-    (WITH_NAN, "amplitude_kurtosis", "per_channel"): (32, 0, 0, 1),
-    (WITH_NAN, "amplitude_kurtosis", "epochs"): (1440, 8, 0, 0),
-    (WITH_NAN, "amplitude_env_mean", "summary"): (4, 0, 0, 2),
-    (WITH_NAN, "amplitude_env_mean", "per_channel"): (32, 0, 0, 4),
-    (WITH_NAN, "amplitude_env_mean", "epochs"): (1440, 8, 0, 0),
-    (WITH_NAN, "amplitude_env_SD", "summary"): (4, 0, 0, 2),
-    (WITH_NAN, "amplitude_env_SD", "per_channel"): (32, 0, 0, 4),
-    (WITH_NAN, "amplitude_env_SD", "epochs"): (1440, 8, 0, 0),
-    (WITH_NAN, "connectivity_BSI", "summary"): (4, 0, 0, 4),
-    (WITH_NAN, "connectivity_BSI", "epochs"): (180, 0, 0, 56),
-    (WITH_NAN, "connectivity_corr", "summary"): (4, 0, 0, 4),
-    (WITH_NAN, "connectivity_corr", "epochs"): (180, 0, 0, 56),
 }
-# How many expected failures wait for each change (37 for step 5, 8 for step 6)
-EXPECTED_FAILURES_PER_CHANGE = {"5": 37, "6": 8}
+# How many expected failures wait for each change (8 for step 6; step 5 had 37)
+EXPECTED_FAILURES_PER_CHANGE = {"6": 8}
 
 
 def mismatch_signature(new, expected):
@@ -320,7 +266,8 @@ def differing(new, expected):
 # value differs from the reference package's (differing), NEURAL's value (null:
 # NaN). Every other value equals the reference package's within the tolerance,
 # so these and the fixture hold all NEURAL's values. Measured at step 4
-# (f261855); remade by running this module with --write-mismatch-values.
+# (f261855; the 35 entries of step 5 removed in 5b); remade by running this
+# module with --write-mismatch-values.
 MISMATCH_VALUES_FILE = Path(__file__).parent / "neural_eeg_features_mismatch_values.json"
 MISMATCH_VALUES = {(c["input"], c["feature"], c["level"]): c
                    for c in json.loads(MISMATCH_VALUES_FILE.read_text(encoding="utf-8"))["comparisons"]}
@@ -340,8 +287,7 @@ def frozen_values(comparison, expected):
 
 def remaining_changes(case, feature, level):
     """The changes not yet made that this comparison needs, in order ([]: it must pass)."""
-    hidden = {"5"} if (case, feature, level) in STEP_5_HIDDEN else set()
-    return sorted(needs(feature, case) - DONE - hidden, key=ORDER.index)
+    return sorted(needs(feature, case) - DONE, key=ORDER.index)
 
 
 def cases():
@@ -449,9 +395,9 @@ def test_the_comparisons_are_the_frozen_170():
 
 
 def test_expected_failures_are_the_frozen_ones():
-    """Which comparisons are expected failures, and why, is frozen: the 43 of
-    EXPECTED_MISMATCHES and the 2 of KNOWN_FAILURES, 37 for step 5 and 8 for
-    step 6. (A change to needs, DONE or STEP_5_HIDDEN must change these too.)"""
+    """Which comparisons are expected failures, and why, is frozen: the 8 of
+    EXPECTED_MISMATCHES, all for step 6 (KNOWN_FAILURES is empty since step 5).
+    (A change to needs or DONE must change these too.)"""
     marked = {tuple(p.values) for p in cases() if p.marks}
     known = {(case, feature, level) for case, feature in KNOWN_FAILURES for level in ("summary", "epochs")}
     assert not known & set(EXPECTED_MISMATCHES)
@@ -492,31 +438,95 @@ def test_an_error_in_neural_is_never_an_expected_failure(monkeypatch):
     assert type(raised.value.__cause__) is AssertionError
 
 
+def test_a_known_failure_is_matched_exactly(monkeypatch):
+    """KNOWN_FAILURES is empty since step 5, but the mechanism is kept: a
+    planted entry turns exactly its error (type, message, and its cause's type,
+    message and function) into KnownExtractorFailure, for its own comparison
+    only; the same error elsewhere, or with another cause, is ExtractorError."""
+    assert KNOWN_FAILURES == {}
+
+    def planted_cause():
+        raise ZeroDivisionError("planted cause")
+
+    def failing(data, feat_set=None, **kwargs):
+        try:
+            planted_cause()
+        except ZeroDivisionError:
+            raise ValueError("Feature function not found: " + feat_set[0])
+
+    monkeypatch.setattr(generate_all_features, "generate_all_features", failing)
+    entry = (ValueError, "Feature function not found: FD", "planted_cause", ZeroDivisionError, "planted cause", "6")
+    monkeypatch.setitem(KNOWN_FAILURES, ("64 Hz", "FD"), entry)
+    with pytest.raises(KnownExtractorFailure, match=r"^FD on 64 Hz, until step 6 "):
+        neural_getter()("64 Hz", "FD")
+    for case, feature in [("256 Hz", "FD"), ("64 Hz", "spectral_power")]:  # not listed
+        with pytest.raises(ExtractorError):
+            neural_getter()(case, feature)
+    monkeypatch.setitem(KNOWN_FAILURES, ("64 Hz", "FD"), entry[:4] + ("another cause", "6"))
+    with pytest.raises(ExtractorError):
+        neural_getter()("64 Hz", "FD")
+
+
+# A comparison that passes, made an expected mismatch for the self-tests below:
+# its outputs scaled by 1 + 1e-6 (all four summary values outside the tolerance,
+# the tables still consistent), frozen with that mismatch. It does not depend on
+# which changes are still to come.
+PLANTED = ("64 Hz", "spectral_power", "summary")
+
+
+def scaled(out, factor):
+    """generate_all_features' five outputs with every value multiplied by factor."""
+    per_epochs, names, feat_st, median_ch, median_all = out
+    return (np.asarray(per_epochs, dtype=float) * factor, list(names),
+            {key: np.asarray(value, dtype=float) * factor for key, value in feat_st.items()},
+            median_ch * factor, median_all * factor)
+
+
+def plant_a_mismatch(monkeypatch, neural):
+    """get(case, feature) giving PLANTED's scaled outputs, with PLANTED frozen
+    in EXPECTED_MISMATCHES and MISMATCH_VALUES as it now differs."""
+    case, feature, level = PLANTED
+    compare(*PLANTED, neural)  # passes as it is
+    out = scaled(neural(case, feature), 1 + 1e-6)
+
+    def get(c, f):
+        assert (c, f) == (case, feature)
+        return out
+
+    with pytest.raises(ReferenceMismatch) as raised:  # not frozen: a plain mismatch, a failure
+        compare(*PLANTED, get)
+    assert tuple(raised.value.signature) == (4, 0, 0, 4)
+    monkeypatch.setitem(EXPECTED_MISMATCHES, PLANTED, (4, 0, 0, 4))
+    monkeypatch.setitem(MISMATCH_VALUES, PLANTED, {"input": case, "feature": feature, "level": level, "shape": [4],
+                                                   "positions": [0, 1, 2, 3],
+                                                   "values": raised.value.new.ravel().tolist()})
+    return get
+
+
 def test_a_changed_mismatch_is_a_failure(monkeypatch, neural):
     """An expected failure whose mismatch is not the frozen one fails
     (ChangedMismatch, not an AssertionError)."""
-    comparison = (WITH_NAN, "FD", "summary")
+    get = plant_a_mismatch(monkeypatch, neural)
     with pytest.raises(ReferenceMismatch):  # the frozen mismatch: what its expected failure accepts
-        compare(*comparison, neural)
-    monkeypatch.setitem(EXPECTED_MISMATCHES, comparison, (1, 0, 0, 0))
-    with pytest.raises(ChangedMismatch, match=r"outside_tolerance=1\)"):
-        compare(*comparison, neural)
+        compare(*PLANTED, get)
+    monkeypatch.setitem(EXPECTED_MISMATCHES, PLANTED, (4, 0, 0, 3))
+    with pytest.raises(ChangedMismatch, match=r"now Mismatch\(.*outside_tolerance=4\)"):
+        compare(*PLANTED, get)
 
 
 def test_changed_values_with_the_same_signature_are_a_failure(monkeypatch, neural):
     """An expected failure whose values changed while its signature did not
     (a differing value replaced by another differing one) fails: NEURAL's
     values are frozen, not only their counts."""
-    comparison = (WITH_NAN, "connectivity_BSI", "epochs")
-    stored = copy.deepcopy(MISMATCH_VALUES[comparison])
-    monkeypatch.setitem(MISMATCH_VALUES, comparison, stored)
+    get = plant_a_mismatch(monkeypatch, neural)
+    stored = MISMATCH_VALUES[PLANTED]
     stored["values"][0] *= 1 + 10 * RTOL  # just outside the tolerance
     with pytest.raises(ChangedMismatch, match="not the frozen ones"):
-        compare(*comparison, neural)
+        compare(*PLANTED, get)
     stored["values"][0] /= 1 + 10 * RTOL
     stored["values"][0] *= 1 + 0.5 * RTOL  # within it
     with pytest.raises(ReferenceMismatch):
-        compare(*comparison, neural)
+        compare(*PLANTED, get)
 
 
 def test_mismatch_values_are_the_frozen_ones():

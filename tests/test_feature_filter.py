@@ -550,39 +550,67 @@ def test_filtered_epochs_are_cut_like_the_raw_ones(kind, monkeypatch):
 # Missing samples
 # ---------------------------------------------------------------------------
 def test_nan_gaps_inside_at_the_ends_and_across_epochs():
-    """NaN runs at the start, across two epochs and at the end; a channel
-    without any sample (dropped before filtering, as before). The epochs used
-    are decided on the raw samples (EPOCH_IGNORE_PRC_NANS, 50 %), as with the
-    original filter, so both rules have values in the same places."""
+    """NaN runs at the start, across epochs and at the end; a channel without
+    any sample. The epochs used are decided on the raw samples, as with the
+    original filter, so both filter rules have values in the same places, with
+    either missing-data rule. With the original NEURAL's (EPOCH_IGNORE_PRC_NANS
+    50, in percent) the epochs with 10 or 14 of their 16 s missing are skipped
+    and the empty channel is dropped before filtering, as before. At the
+    defaults (the reference package's rule, since 5b; 20 %: an epoch of 1,024
+    samples is used with fewer than int(1024 * 20 // 100) = 204 missing)
+    amplitude skips the epochs with more (200 missing at the end: used), FD
+    has NaN for any missing sample, and the empty channel is kept as a row of
+    NaN."""
     x = SHORT.copy()
-    x[:300, 0] = np.nan
-    x[30 * 64:46 * 64, 1] = np.nan  # 14 of the 16 s of two epochs: these are skipped
-    x[-200:, 2] = np.nan
+    x[:300, 0] = np.nan  # 300 samples: epoch 0 (and 44 in epoch 1)
+    x[30 * 64:46 * 64, 1] = np.nan  # 16 s: epochs 4 to 11 hold a part, 6 to 9 more than half
+    x[-200:, 2] = np.nan  # the last epoch (31)
     x[:, 7] = np.nan
-    params = settings()
-    for feature in ["amplitude_env_mean", "FD", "rEEG_CV", "connectivity_corr"]:
-        new = per_epoch(run([feature], params, x=x), feature)
-        old = per_epoch(run([feature], settings("original"), x=x), feature)
-        assert np.array_equal(np.isnan(new), np.isnan(old)), feature
-        if feature in ("amplitude_env_mean", "FD"):
-            assert new.shape[0] == 7  # the empty channel is dropped
-            assert np.isnan(new[1]).any() and not np.isnan(new[[0, 2]]).any()
-    new = per_epoch(run(["amplitude_env_mean"], params, x=x), "amplitude_env_mean")
-    expected = by_hand("amplitude_env_mean", x[:, :7], 64, params)
-    used = ~np.isnan(new)
-    np.testing.assert_allclose(new[used], expected[used], rtol=1e-12, atol=0)
+    nan_rows = {  # (rule, feature): {channel: the epochs with NaN (band 0)}
+        ("original", "amplitude_env_mean"): {1: [6, 7, 8, 9]},
+        ("original", "FD"): {1: [6, 7, 8, 9]},
+        ("reference", "amplitude_env_mean"): {0: [0], 1: list(range(5, 11)), 7: list(range(32))},
+        ("reference", "FD"): {0: [0, 1], 1: list(range(4, 12)), 2: [31], 7: list(range(32))},
+    }
+    for missing, threshold in (("original", 50), ("reference", 20)):
+        params = settings(MISSING_DATA_RULE=missing, EPOCH_IGNORE_PRC_NANS=threshold)
+        original = settings("original", MISSING_DATA_RULE=missing, EPOCH_IGNORE_PRC_NANS=threshold)
+        if missing == "reference":
+            assert params == settings()  # the defaults
+        for feature in ["amplitude_env_mean", "FD", "rEEG_CV", "connectivity_corr"]:
+            new = per_epoch(run([feature], params, x=x), feature)
+            old = per_epoch(run([feature], original, x=x), feature)
+            assert np.array_equal(np.isnan(new), np.isnan(old)), (missing, feature)
+            if feature in ("amplitude_env_mean", "FD"):
+                assert new.shape[0] == (7 if missing == "original" else 8)  # the empty channel dropped or kept
+                rows = {c: np.flatnonzero(np.isnan(new[c, :, 0])).tolist() for c in range(new.shape[0])}
+                assert {c: r for c, r in rows.items() if r} == nan_rows[missing, feature], (missing, feature)
+        new = per_epoch(run(["amplitude_env_mean"], params, x=x), "amplitude_env_mean")[:7]
+        expected = by_hand("amplitude_env_mean", x[:, :7], 64, params)
+        used = ~np.isnan(new)
+        np.testing.assert_allclose(new[used], expected[used], rtol=1e-12, atol=0)
 
 
-def test_connectivity_corr_drops_the_nan_of_both_channels():
+def test_connectivity_corr_with_missing_samples_in_one_channel_of_a_pair():
     """The NaN places of each filtered channel (1-D indices, also when there
-    are none): the samples missing in either channel of a pair are left out."""
+    are none). With the original missing-data rule the samples missing in
+    either channel of a pair are left out; at the defaults (the reference
+    package's rule, since 5b) the pair is left out of the epoch, so the value
+    is that of the other channels alone."""
     x = SHORT[:1024].T.copy()
     x[0, 100:150] = np.nan
     labels = np.array(inputs.CHANNELS)
-    params = P.group_settings(settings(), "connectivity")
+    params = P.group_settings(settings(MISSING_DATA_RULE="original", EPOCH_IGNORE_PRC_NANS=50), "connectivity")
     new = connectivity_features.main_connectivity(x, 64, "connectivity_corr", labels, params)
     expected = by_hand("connectivity_corr", x.T, 64, dict(settings(), EPOCH_LENGTH=16))[0]
     np.testing.assert_allclose(new, expected, rtol=1e-12)
+
+    params = P.group_settings(settings(), "connectivity")
+    pair = [p for p in connectivity_features.channel_hemisphere_pairs(labels).T.tolist() if 0 in p][0]
+    others = [c for c in range(len(labels)) if c not in pair]
+    np.testing.assert_array_equal(connectivity_features.main_connectivity(x, 64, "connectivity_corr", labels, params),
+                                  connectivity_features.main_connectivity(x[others], 64, "connectivity_corr",
+                                                                          labels[others], params))
 
 
 # ---------------------------------------------------------------------------
@@ -718,8 +746,8 @@ def test_infinite_samples_raise_naming_the_channel(no_work):
 
 def test_infinite_samples_only_for_features_that_filter():
     """Features that do not filter are computed as before; with the original
-    rule, the original filter fails as before (IndexError: an infinity turns
-    its epoch into NaN, which it cannot fill)."""
+    filter rule, the original filter fails as before (IndexError: an infinity
+    turns its epoch into NaN, which it cannot fill)."""
     x = SHORT.copy()
     x[1000, 4] = -np.inf
     out = run(["spectral_power"], settings(), x=x)
@@ -794,13 +822,21 @@ def test_direct_calls_check_the_limits(entry_point, fault, filter_calls):
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("feature", ["amplitude_env_mean", "FD", "rEEG_median", "connectivity_corr"])
 def test_filter_replace_artefacts_only_with_the_original_rule(feature):
+    """FILTER_REPLACE_ARTEFACTS (how the original per-epoch filter fills the
+    missing samples) acts only with the original filter rule; and with the
+    reference missing-data rule (the default since 5b) for amplitude and rEEG
+    only: FD and connectivity_corr then never filter an epoch or a pair with a
+    missing sample."""
     x = SHORT.copy()
     x[20 * 64:22 * 64, :] = np.nan
     group = feature.split("_")[0]
-    for rule in P.FILTER_RULES:
-        values = [per_epoch(run([feature], settings(rule, **{group + "__FILTER_REPLACE_ARTEFACTS": mode}), x=x),
-                            feature) for mode in ("nans", "zeros")]
-        assert np.array_equal(values[0], values[1], equal_nan=True) == (rule == "reference"), rule
+    for missing in P.MISSING_DATA_RULES:
+        for rule in P.FILTER_RULES:
+            values = [per_epoch(run([feature], settings(rule, MISSING_DATA_RULE=missing,
+                                                        **{group + "__FILTER_REPLACE_ARTEFACTS": mode}), x=x), feature)
+                      for mode in ("nans", "zeros")]
+            acts = rule == "original" and (missing == "original" or group in ("amplitude", "rEEG"))
+            assert np.array_equal(values[0], values[1], equal_nan=True) != acts, (missing, rule)
 
 
 def test_preprocessing_does_not_depend_on_the_rule(monkeypatch, tmp_path):

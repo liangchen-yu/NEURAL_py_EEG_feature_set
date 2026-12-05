@@ -1,8 +1,10 @@
-"""The missing-data rule, params['MISSING_DATA_RULE'] (step 5a).
+"""The missing-data rule, params['MISSING_DATA_RULE'] (step 5: 5a, 5b).
 
-'reference': missing samples (NaN) are handled as by neural_eeg_features 0.6.1;
-'original': as by the original NEURAL, for now the default (step 5b makes
-'reference' the default). NEURAL_parameters.MISSING_DATA_RULES describes both.
+'reference': missing samples (NaN) are handled as by neural_eeg_features 0.6.1,
+the default since 5b (with EPOCH_IGNORE_PRC_NANS 20); 'original': as by the
+original NEURAL (the original settings: with 50). NEURAL_parameters.MISSING_DATA_RULES
+describes both. Most tests here pass the rule explicitly, so they do not depend
+on the default.
 
 Every expected value is written out here, or is the reference package's,
 recorded once as a literal (the GAPS_, ONE_RANGE_, MIXED_ and REEG_GAP_
@@ -235,11 +237,14 @@ def assert_close(new, expected, what):
 # ---------------------------------------------------------------------------
 # 1. The setting
 # ---------------------------------------------------------------------------
-def test_the_default_is_still_the_original_rule():
-    """Step 5b makes 'reference' the default."""
+def test_the_default_is_the_reference_rule():
+    """Since 5b: the reference package's rule and threshold (its max_nan_percent,
+    20); the original settings keep the original's rule and 50."""
     assert NEURAL_parameters.MISSING_DATA_RULES == ("reference", "original")
-    assert NEURAL_parameters.NEURAL_parameters()["MISSING_DATA_RULE"] == "original"
-    assert neural_outputs.original_settings()["MISSING_DATA_RULE"] == "original"
+    defaults = NEURAL_parameters.NEURAL_parameters()
+    assert (defaults["MISSING_DATA_RULE"], defaults["EPOCH_IGNORE_PRC_NANS"]) == ("reference", 20)
+    original = neural_outputs.original_settings()
+    assert (original["MISSING_DATA_RULE"], original["EPOCH_IGNORE_PRC_NANS"]) == ("original", 50)
 
 
 def test_no_rule_means_the_reference_rule():
@@ -794,13 +799,16 @@ REFERENCE_RULE_COMPARISONS = sorted(c for c in defaults.MANIFEST if c[0] == defa
 
 def test_the_comparisons_with_the_reference_rule():
     """The 54 comparisons of the input with missing samples, but IBI (step 6),
-    with all 39 that need step 5: the 37 that are expected failures at the
-    default rule until step 5b, and the 2 a median hides (STEP_5_HIDDEN)."""
+    with all 39 that need step 5 (the 37 that were expected failures at the
+    default before 5b, and the 2 a median hid). Since 5b none is an expected
+    failure at the default either (test_neural_eeg_features_defaults); here the
+    rule is passed explicitly, so these do not depend on the default."""
     assert len(REFERENCE_RULE_COMPARISONS) == 54
     needs_5 = {c for c in defaults.MANIFEST if "5" in defaults.needs(c[1], c[0])}
     assert len(needs_5) == 39 and needs_5 <= set(REFERENCE_RULE_COMPARISONS)
-    expected_failures = {c for c in needs_5 if defaults.remaining_changes(*c) == ["5"]}
-    assert len(expected_failures) == 37 and needs_5 - expected_failures == defaults.STEP_5_HIDDEN
+    assert "5" in defaults.DONE and not [c for c in REFERENCE_RULE_COMPARISONS if defaults.remaining_changes(*c)]
+    assert not set(REFERENCE_RULE_COMPARISONS) & set(defaults.EXPECTED_MISMATCHES)
+    assert not {(case, feature) for case, feature, level in REFERENCE_RULE_COMPARISONS} & set(defaults.KNOWN_FAILURES)
 
 
 @pytest.fixture(scope="module")

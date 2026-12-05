@@ -85,7 +85,10 @@ def test_default_settings_unchanged(with_nans):
     """Higuchi (kmax = qmax) on x filtered to 0.5-30 Hz: with the original
     filter exactly as before the change (the regression tests check the same
     against NEURAL); without settings, with the default filter since step 4
-    (x taken for the whole recording, utils.bandpass_recording)."""
+    (x taken for the whole recording, utils.bandpass_recording), and the
+    default missing-data rule since 5b (the reference package's: NaN for any
+    missing sample; with the original rule the default filter keeps the NaN
+    and Higuchi skips them, as before 5b)."""
     x = signal(with_nans)
     params = fd_params()
     expected = fd_features.fd_higuchi(
@@ -93,9 +96,15 @@ def test_default_settings_unchanged(with_nans):
     )
     np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", params), [expected])
     default = fd_features.fd_higuchi(utils.bandpass_recording(x, FS, 0.5, 30), params["qmax"])
+    defaults = NEURAL_parameters.group_settings(NEURAL_parameters.NEURAL_parameters(), "FD")
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", dict(defaults, MISSING_DATA_RULE="original")),
+                                  [default])
+    if with_nans:
+        default = np.nan
     np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD"), [default])
     np.testing.assert_array_equal(fd_features.main_fd(x, FS), [default])
     np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", {}), [default])
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", defaults), [default])
 
 
 def test_four_bands_give_four_values_each_as_its_own_band():

@@ -251,17 +251,26 @@ def test_valid_window_settings_are_accepted(length, overlap):
     assert generate_all_features.reeg_windows(19200, 64, settings(reeg=(length, overlap)))
 
 
-def test_mostly_missing_window_is_nan_until_step_5():
-    """70 of a window's 128 s missing (54.7 %): NEURAL's 50 % rule skips the
-    window; the reference package applies no threshold to rEEG and gives a
-    value (recorded on this input: 78.98313015747644). Step 5."""
+def test_a_mostly_missing_window():
+    """70 of a window's 128 s missing (54.7 %): at the defaults (the reference
+    package's missing-data rule, since 5b) rEEG has no threshold and the
+    window has a value (the reference package's on this input:
+    78.98313015747644); the original rule's 50 % skips it (NaN), as the
+    original NEURAL. (Also tests/test_missing_data.py,
+    test_a_mostly_missing_rEEG_window.)"""
     x = np.random.default_rng(5).normal(scale=20, size=(192 * 64, 1))[:, 0]
     x[10 * 64:80 * 64] = np.nan
     data = {"eeg_data": pd.DataFrame({"C3_O1": x}), "Fs": 64, "ch_labels": ["C3_O1"]}
+    original = settings()
+    original["MISSING_DATA_RULE"], original["EPOCH_IGNORE_PRC_NANS"] = "original", 50
     with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
         warnings.simplefilter("ignore")
         values = generate_all_features.generate_all_features(data, feat_set=["rEEG_median"], params=settings())[0]
-    assert np.isnan(values[0, 0, 0]) and np.isfinite(values[0, 2, 0])  # windows at 0 and 64 s
+        old = generate_all_features.generate_all_features(data, feat_set=["rEEG_median"], params=original)[0]
+    # windows at 0 and 64 s
+    np.testing.assert_allclose(values[0, 0, 0], 78.98313015747644, rtol=1e-9)
+    assert np.isnan(old[0, 0, 0])
+    assert np.isfinite(values[0, 2, 0]) and values[0, 2, 0] == old[0, 2, 0]
 
 
 @pytest.mark.parametrize("length, overlap", [(128, None), (None, 50)])

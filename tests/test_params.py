@@ -200,9 +200,9 @@ CHANGED_DEFAULTS = {
     ("connectivity", "n_fft"): (None, 4096),
     (None, "HOP_RULE"): ("original", "reference"),
     (None, "FILTER_RULE"): ("original", "reference"),
+    (None, "MISSING_DATA_RULE"): ("original", "reference"),
+    (None, "EPOCH_IGNORE_PRC_NANS"): (50, 20),
 }
-# Not yet a changed default (the default is still the original's; step 5b
-# changes it): (None, "MISSING_DATA_RULE"): ("original", "reference").
 
 
 def test_original_settings_differ_from_the_defaults_only_as_listed():
@@ -236,6 +236,13 @@ def change(**settings):
         else:
             params[key] = value
     return params
+
+
+def original_rule(**settings):
+    """change(**settings) with the original NEURAL's missing-data rule and its
+    threshold (MISSING_DATA_RULE 'original', EPOCH_IGNORE_PRC_NANS 50): the
+    defaults before step 5b, for the pins of that rule's behaviour."""
+    return change(MISSING_DATA_RULE="original", EPOCH_IGNORE_PRC_NANS=50, **settings)
 
 
 def written_out_label(edge):
@@ -304,7 +311,10 @@ SETTINGS_CASES = [
     ("FD", {"FD.method": "katz"}, DATA),
     ("FD", {"FD.qmax": 10}, DATA),
     ("FD", {"FD.freq_bands": [1, 20]}, DATA),
-    ("FD", {"FD.FILTER_REPLACE_ARTEFACTS": "zeros", "FILTER_RULE": "original"}, DATA_NAN),
+    # (FD and connectivity_corr with the original missing-data rule too: with the reference rule they
+    # never filter an epoch or pair with a missing sample, so the fill cannot act)
+    ("FD", {"FD.FILTER_REPLACE_ARTEFACTS": "zeros", "FILTER_RULE": "original", "MISSING_DATA_RULE": "original"},
+     DATA_NAN),
     ("connectivity_BSI", {"connectivity.method": "bartlett-PSD"}, DATA),
     ("connectivity_BSI", {"connectivity.method": "robust-PSD"}, DATA),
     ("connectivity_BSI", {"connectivity.L_window": 8}, DATA),
@@ -321,26 +331,32 @@ SETTINGS_CASES = [
     ("connectivity_coh_mean", {"connectivity.coherence_zero_alpha": 0.5}, DATA),
     ("connectivity_coh_mean", {"connectivity.freq_bands": TWO_BANDS}, DATA),
     ("connectivity_corr", {"connectivity.freq_bands": TWO_BANDS}, DATA),
-    ("connectivity_corr", {"connectivity.FILTER_REPLACE_ARTEFACTS": "zeros", "FILTER_RULE": "original"}, DATA_NAN),
+    ("connectivity_corr", {"connectivity.FILTER_REPLACE_ARTEFACTS": "zeros", "FILTER_RULE": "original",
+                           "MISSING_DATA_RULE": "original"}, DATA_NAN),
     ("spectral_power", {"EPOCH_LENGTH": 32}, DATA),
     ("amplitude_env_SD", {"EPOCH_OVERLAP": 50}, DATA),
     ("FD", {"EPOCH_LENGTH": 64, "EPOCH_OVERLAP": 50}, DATA),  # the original NEURAL's epochs
     ("connectivity_BSI", {"EPOCH_LENGTH": 32, "EPOCH_OVERLAP": 25}, DATA),
-    ("spectral_entropy", {"EPOCH_IGNORE_PRC_NANS": 0.1}, DATA_NAN),
     # the original NEURAL's filters (FILTER_REPLACE_ARTEFACTS acts only with them: its cases above)
     ("amplitude_env_SD", {"FILTER_RULE": "original"}, DATA_NAN),
     ("FD", {"FILTER_RULE": "original"}, DATA),
     ("rEEG_median", {"FILTER_RULE": "original"}, DATA),
     ("connectivity_corr", {"FILTER_RULE": "original"}, DATA),
-    # the reference package's missing-data rule (the 1.6 s gap of F3_C3 in DATA_NAN)
-    ("spectral_entropy", {"MISSING_DATA_RULE": "reference"}, DATA_NAN),
-    ("spectral_power", {"MISSING_DATA_RULE": "reference", "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
-    ("amplitude_env_SD", {"MISSING_DATA_RULE": "reference", "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
-    ("FD", {"MISSING_DATA_RULE": "reference"}, DATA_NAN),
-    ("rEEG_median", {"MISSING_DATA_RULE": "reference", "rEEG.EPOCH_LENGTH": None,
+    # the missing-data threshold with the reference package's rule, the default since 5b (the 1.6 s
+    # gap of F3_C3 in DATA_NAN, 100 of an epoch's 1,024 samples; 1 % gives a limit of 10, 20 % 204):
+    # it gates the spectral, FD and amplitude features only, and spectral and FD are NaN for any gap
+    # anyway, so it shows in amplitude; that it does not reach rEEG and connectivity:
+    # test_the_threshold_does_not_reach_rEEG_or_connectivity_with_the_reference_rule
+    ("amplitude_env_mean", {"EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
+    # the original NEURAL's missing-data rule, and its threshold in percent
+    ("spectral_entropy", {"MISSING_DATA_RULE": "original"}, DATA_NAN),
+    ("spectral_entropy", {"MISSING_DATA_RULE": "original", "EPOCH_IGNORE_PRC_NANS": 0.1}, DATA_NAN),
+    ("amplitude_env_SD", {"MISSING_DATA_RULE": "original", "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
+    ("FD", {"MISSING_DATA_RULE": "original"}, DATA_NAN),
+    ("rEEG_median", {"MISSING_DATA_RULE": "original", "rEEG.EPOCH_LENGTH": None,
                      "rEEG.EPOCH_OVERLAP": None, "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
-    ("connectivity_corr", {"MISSING_DATA_RULE": "reference"}, DATA_NAN),
-    ("connectivity_BSI", {"MISSING_DATA_RULE": "reference", "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
+    ("connectivity_corr", {"MISSING_DATA_RULE": "original"}, DATA_NAN),
+    ("connectivity_BSI", {"MISSING_DATA_RULE": "original", "EPOCH_IGNORE_PRC_NANS": 1}, DATA_NAN),
 ]
 
 
@@ -355,14 +371,32 @@ def test_setting_reaches_the_feature(feature, settings, data):
     np.testing.assert_array_equal(new, expected)
     names = out[1]
     assert names == written_out_names(feature, params)
-    # ... and differ from those with the defaults (with the original filter where
-    # the case sets it, as FILTER_REPLACE_ARTEFACTS acts only with it).
-    default = run([feature], change(FILTER_RULE="original") if settings.get("FILTER_RULE") == "original"
-                  and len(settings) > 1 else None, data)
+    # ... and differ from those with the defaults (with the case's filter and missing-data rule where
+    # it sets them with another setting: FILTER_REPLACE_ARTEFACTS acts only with the original filter,
+    # and the threshold of the original rule is compared with that rule).
+    rules = {key: settings[key] for key in ("FILTER_RULE", "MISSING_DATA_RULE") if key in settings}
+    default = run([feature], change(**rules) if rules and len(settings) > len(rules) else None, data)
     old = per_epoch_values(feature, default)
     assert names != default[1] or new.shape != old.shape or not np.array_equal(new, old, equal_nan=True)
     # An untouched NEURAL_parameters() still gives the defaults.
     assert NEURAL_parameters.NEURAL_parameters() == PRISTINE_DEFAULTS
+
+
+def test_the_threshold_does_not_reach_rEEG_or_connectivity_with_the_reference_rule():
+    """With the reference package's missing-data rule (the default since 5b)
+    EPOCH_IGNORE_PRC_NANS gates the spectral, FD and amplitude features only:
+    rEEG (here on the ordinary epochs) and connectivity_BSI give identical
+    outputs at 1 % and at 20 % on DATA_NAN, whose 1.6 s gap in F3_C3 (100 of an
+    epoch's 1,024 samples) is above the limit at 1 % (10) and below it at 20 %
+    (204). The epochs that hold the gap have values."""
+    gap = [7, 8, 9, 10]  # the 16 s epochs that start at 28, 32, 36 and 40 s
+    for feature, settings in [("rEEG_median", {"rEEG.EPOCH_LENGTH": None, "rEEG.EPOCH_OVERLAP": None}),
+                              ("connectivity_BSI", {})]:
+        outs = [run([feature], change(MISSING_DATA_RULE="reference", EPOCH_IGNORE_PRC_NANS=threshold, **settings),
+                    DATA_NAN) for threshold in (1, 20)]
+        assert_same_outputs(outs[0], outs[1])
+        values = per_epoch_values(feature, outs[0])  # [channel][epoch][band], or [epoch][band] for BSI
+        assert np.isfinite(values[0, gap] if feature == "rEEG_median" else values[gap]).all(), feature
 
 
 def test_surrogate_settings_reach_the_coherence(monkeypatch):
@@ -402,53 +436,28 @@ def with_gap(channels, channel, start, seconds):
     return {"eeg_data": eeg, "Fs": FS, "ch_labels": list(channels)}
 
 
-@pytest.mark.parametrize("feature", ["connectivity_BSI", "connectivity_corr", "connectivity_coh_mean"])
-@pytest.mark.parametrize("settings, start, seconds", [(NEURAL_parameters.NEURAL_parameters, 40, 16),
-                                                      (neural_outputs.original_settings, 32, 64)],
-                         ids=["default", "original settings"])
-@pytest.mark.parametrize("channel", ["C3_O1", "C4_O2"])
-def test_known_failure_with_a_channel_without_data_in_an_epoch(channel, settings, start, seconds, feature):
-    """Until step 5 (the reference package excludes a pair with NaN from the
-    epoch): a channel with no sample left in an epoch, in an epoch kept by
-    the 50 % rule, makes the connectivity features fail, as before 3d; the gap
-    now needs to fill 16 s, not 64 s. The features that are computed per
-    channel skip such an epoch of that channel. (Coherence needs less than
-    that to fail: test_known_coherence_failure_with_missing_samples_until_step_5.)"""
-    data = with_gap(CHANNELS, channel, start, seconds)
-    with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
-        run([feature], settings(), data)
-    cause = raised.value.__context__
-    if feature == "connectivity_coh_mean":
-        # coherence already fails at the first epoch that holds a part of the gap (unequal numbers of windows)
-        assert type(cause) is ValueError
-    elif feature == "connectivity_corr" and settings is NEURAL_parameters.NEURAL_parameters:
-        # since step 4: the reference filter (whole recording) keeps the gap's NaN, and the pair has no
-        # sample left for the envelope; the original filter fails on the all-NaN epoch itself (IndexError)
-        assert type(cause) is ValueError and str(cause) == "N must be positive."
-        assert "hilbert" in [frame.name for frame in traceback.extract_tb(cause.__traceback__)]
-    else:
-        assert type(cause) is IndexError
-    assert np.isfinite(run(["spectral_power"], settings(), data)[2]["spectral_power"]).all()
+CONNECTIVITY = ["connectivity_BSI", "connectivity_corr", "connectivity_coh_mean"]
+OTHER_PAIR = ["F3_C3", "F4_C4"]
 
 
-@pytest.mark.parametrize("feature", ["connectivity_BSI", "connectivity_corr"])
-def test_an_epoch_with_one_of_two_channels_missing_is_skipped(feature):
-    """With two channels, one without data in an epoch is 50 % of its samples:
-    the 50 % rule skips the epoch (a NaN row), and nothing fails. With three
-    channels it is a third, and the epoch is kept: the failure above.
-    (Coherence fails at the epochs that hold a part of the gap: next test.)"""
-    pair = ["C3_O1", "C4_O2"]
-    values = per_epoch_values(feature, run([feature], None, with_gap(pair, "C3_O1", 40, 16)))
-    skipped = [10]  # the epoch starting at 40 s
-    assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == skipped
-    assert np.isfinite(np.delete(values, skipped, axis=0)).all()
-    with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
-        run([feature], None, with_gap(["F3_C3"] + pair, "C3_O1", 40, 16))
-    # the failure behind it, exactly (not any error wrapped in the same message): BSI finds no window
-    # in the empty channel; corr has no sample left in the pair for the Hilbert transform
-    expected = {"connectivity_BSI": (IndexError, "index 0 is out of bounds for axis 0 with size 0", "gen_STFT"),
-                "connectivity_corr": (ValueError, "N must be positive.", "hilbert")}[feature]
-    assert_cause(raised.value, *expected)
+def epochs_with(values, first, last):
+    """The rows (16 s epochs every 4 s) that hold a part of the gap [first, last) s."""
+    return [e for e in range(len(values)) if 4 * e < last and 4 * e + 16 > first]
+
+
+def other_pair_alone(feature):
+    """per_epoch_values of feature at the defaults on F3_C3 and F4_C4 alone (no gap)."""
+    return per_epoch_values(feature, run([feature], None, {"eeg_data": DATA["eeg_data"][OTHER_PAIR], "Fs": FS,
+                                                           "ch_labels": OTHER_PAIR}))
+
+
+def run_quietly(feature, params, data):
+    """per_epoch_values of run([feature], params, data), with no RuntimeWarning."""
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        out = generate_all_features.generate_all_features(data, feat_set=[feature], params=params)
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+    return per_epoch_values(feature, out)
 
 
 def assert_cause(error, kind, message, function):
@@ -459,17 +468,95 @@ def assert_cause(error, kind, message, function):
     assert function in [frame.name for frame in traceback.extract_tb(cause.__traceback__)], repr(cause)
 
 
+@pytest.mark.parametrize("feature", CONNECTIVITY)
+@pytest.mark.parametrize("rule", ["original rule", "defaults"])
+@pytest.mark.parametrize("channel", ["C3_O1", "C4_O2"])
+def test_a_channel_without_data_in_an_epoch(channel, rule, feature):
+    """A channel with no sample left in an epoch. With the original
+    missing-data rule (the default before 5b), in an epoch kept by its 50 %
+    rule, the connectivity features fail, as before 3d: with 16 s epochs a gap
+    of 16 s is enough, with the original settings (64 s) one of 64 s; the
+    features that are computed per channel skip such an epoch of that channel.
+    (Coherence needs less than that to fail:
+    test_known_coherence_failure_with_missing_samples_with_the_original_rule.)
+    At the defaults (the reference package's rule, since 5b) the pair of a
+    channel with a missing sample is left out of the epoch, and nothing fails:
+    the epochs that hold a part of the gap (rows 7 to 13) have exactly the
+    values of a run on the other pair alone; BSI and coherence (no filter) of
+    the others are exactly those without the gap."""
+    if rule == "defaults":
+        values = per_epoch_values(feature, run([feature], None, with_gap(CHANNELS, channel, 40, 16)))
+        gap = epochs_with(values, 40, 56)
+        assert gap == list(range(7, 14))
+        np.testing.assert_array_equal(values[gap], other_pair_alone(feature)[gap])
+        assert np.isfinite(values).all()
+        if feature != "connectivity_corr":  # correlation filters the whole recording: the gap changes its neighbours
+            np.testing.assert_array_equal(np.delete(values, gap, axis=0),
+                                          np.delete(per_epoch_values(feature, run([feature])), gap, axis=0))
+        return
+    for settings, start, seconds in [(original_rule(), 40, 16), (neural_outputs.original_settings(), 32, 64)]:
+        data = with_gap(CHANNELS, channel, start, seconds)
+        with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
+            run([feature], settings, data)
+        cause = raised.value.__context__
+        if feature == "connectivity_coh_mean":
+            # coherence already fails at the first epoch that holds a part of the gap (unequal numbers of windows)
+            assert type(cause) is ValueError
+        elif feature == "connectivity_corr" and seconds == 16:
+            # since step 4: the reference filter (whole recording) keeps the gap's NaN, and the pair has no
+            # sample left for the envelope; the original filter fails on the all-NaN epoch itself (IndexError)
+            assert type(cause) is ValueError and str(cause) == "N must be positive."
+            assert "hilbert" in [frame.name for frame in traceback.extract_tb(cause.__traceback__)]
+        else:
+            assert type(cause) is IndexError
+        assert np.isfinite(run(["spectral_power"], settings, data)[2]["spectral_power"]).all()
+
+
+@pytest.mark.parametrize("feature", ["connectivity_BSI", "connectivity_corr"])
+def test_an_epoch_with_one_of_two_channels_missing(feature):
+    """With the original missing-data rule and its 50 %: with two channels,
+    one without data in an epoch is 50 % of its samples, and the 50 % rule
+    skips the epoch (a NaN row); nothing fails. With three channels it is a
+    third, and the epoch is kept: the failure above. (Coherence fails at the
+    epochs that hold a part of the gap: next test.) At the defaults, with the
+    two channels or with a third that has no pair (F3_C3), the epochs that hold
+    a part of the gap have no pair left, so they are NaN, without an error; the
+    others have values."""
+    pair = ["C3_O1", "C4_O2"]
+    values = per_epoch_values(feature, run([feature], original_rule(), with_gap(pair, "C3_O1", 40, 16)))
+    skipped = [10]  # the epoch starting at 40 s
+    assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == skipped
+    assert np.isfinite(np.delete(values, skipped, axis=0)).all()
+    with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
+        run([feature], original_rule(), with_gap(["F3_C3"] + pair, "C3_O1", 40, 16))
+    # the failure behind it, exactly (not any error wrapped in the same message): BSI finds no window
+    # in the empty channel; corr has no sample left in the pair for the Hilbert transform
+    expected = {"connectivity_BSI": (IndexError, "index 0 is out of bounds for axis 0 with size 0", "gen_STFT"),
+                "connectivity_corr": (ValueError, "N must be positive.", "hilbert")}[feature]
+    assert_cause(raised.value, *expected)
+
+    for channels in (pair, ["F3_C3"] + pair):
+        values = run_quietly(feature, None, with_gap(channels, "C3_O1", 40, 16))
+        gap = epochs_with(values, 40, 56)
+        assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == gap == list(range(7, 14))
+        assert np.isfinite(np.delete(values, gap, axis=0)).all()
+
+
 @pytest.mark.parametrize("channel", ["C3_O1", "C4_O2"])
 @pytest.mark.parametrize("seconds", [1 / FS, 1, 16])
-def test_known_coherence_failure_with_missing_samples_until_step_5(channel, seconds):
-    """Until step 5, which leaves a pair with missing samples out of the epoch:
-    the missing samples are removed from each channel of a pair on its own, so
+def test_known_coherence_failure_with_missing_samples_with_the_original_rule(channel, seconds):
+    """With the original missing-data rule only (the default before 5b): the
+    missing samples are removed from each channel of a pair on its own, so
     with a gap in one of them, of a single sample (of 1,024) already, the two
     have different numbers of 4 s windows (12 and 13), which
     gen_cross_spectrum cannot multiply. Coherence then fails, and with it a
-    default call. (With the original settings, 64 s epochs and 8 s Bartlett
-    windows, it takes more than 7 samples: 7 windows and 8.) The other two
-    connectivity features have values there."""
+    call with all features. (With the original settings, 64 s epochs and 8 s
+    Bartlett windows, it takes more than 7 samples: 7 windows and 8.) The other
+    two connectivity features have values there. At the defaults (the
+    reference package's rule, since 5b) the same inputs give no error: the
+    epochs that hold a part of the gap have no pair left and are NaN, without
+    a warning; every other epoch is exactly that of the input without the
+    gap."""
     pair, feature = ["C3_O1", "C4_O2"], "connectivity_coh_mean"
     data = with_gap(pair, channel, 41, seconds)
 
@@ -480,8 +567,8 @@ def test_known_coherence_failure_with_missing_samples_until_step_5(channel, seco
 
     # windows left of the gap's channel in the first epoch that holds a part of it (it starts at 28 s)
     windows = {1 / FS: 12, 1: 12, 16: 10}[seconds]
-    assert "operands could not be broadcast together" in cause(None)
-    assert "(%d,2049)" % windows in cause(None) and "(13,2049)" in cause(None)
+    assert "operands could not be broadcast together" in cause(original_rule())
+    assert "(%d,2049)" % windows in cause(original_rule()) and "(13,2049)" in cause(original_rule())
     original = neural_outputs.original_settings()
     if seconds < 1:
         assert np.isfinite(per_epoch_values(feature, run([feature], original, data))).all()
@@ -489,7 +576,16 @@ def test_known_coherence_failure_with_missing_samples_until_step_5(channel, seco
         assert "operands could not be broadcast together" in cause(original)
     if seconds < 16:
         for other in ("connectivity_BSI", "connectivity_corr"):
-            assert np.isfinite(per_epoch_values(other, run([other], None, data))).all()
+            assert np.isfinite(per_epoch_values(other, run([other], original_rule(), data))).all()
+
+    values = run_quietly(feature, None, data)
+    gap = epochs_with(values, 41, 41 + seconds)
+    assert gap == list(range(7, 11 if seconds < 16 else 15))
+    assert np.isnan(values[gap]).all()
+    clean = per_epoch_values(feature, run([feature], None, {"eeg_data": DATA["eeg_data"][pair], "Fs": FS,
+                                                            "ch_labels": pair}))
+    np.testing.assert_array_equal(np.delete(values, gap, axis=0), np.delete(clean, gap, axis=0))
+    assert np.isfinite(np.delete(values, gap, axis=0)).all()
 
 
 def test_coherence_of_16_s_epochs():
@@ -497,9 +593,12 @@ def test_coherence_of_16_s_epochs():
     threshold is 1 - 0.05 ** (1 / (13 - 1)) = 0.2209, and every clean epoch has
     coherence in every band (the reference package's values:
     tests/test_connectivity_windows.py). Samples missing in both channels of a
-    pair (as artefact removal leaves them) give the two the same number of
-    windows, fewer than 13; a pair left with fewer than two is NaN, without a
-    warning, and left out of the median over the pairs."""
+    pair (as artefact removal leaves them): with the original missing-data
+    rule they give the two the same number of windows, fewer than 13; a pair
+    left with fewer than two is NaN, without a warning, and left out of the
+    median over the pairs. At the defaults (the reference package's rule,
+    since 5b) the pair is left out of every epoch that holds a part of the
+    gap, without a warning."""
     pair, feature = ["C3_O1", "C4_O2"], "connectivity_coh_mean"
     count = connectivity_features.coherence_window_count(16 * FS, FS, NEURAL_parameters.NEURAL_parameters()["connectivity"])
     assert count == 13 and round(1 - 0.05 ** (1 / (count - 1)), 4) == 0.2209
@@ -507,25 +606,29 @@ def test_coherence_of_16_s_epochs():
     clean = per_epoch_values(feature, run([feature], None, data))
     assert clean.shape == (29, 4) and (clean > 0).all()
 
-    def both_missing(channels, start, seconds):
+    def both_missing(channels, start, seconds, params):
         eeg = DATA["eeg_data"][channels].copy()
         eeg.loc[eeg.index[start * FS:(start + seconds) * FS], pair] = np.nan
-        with warnings.catch_warnings(record=True) as caught:
-            warnings.simplefilter("always")
-            out = generate_all_features.generate_all_features({"eeg_data": eeg, "Fs": FS, "ch_labels": channels},
-                                                              feat_set=[feature])
-        assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
-        return per_epoch_values(feature, out)
+        return run_quietly(feature, params, {"eeg_data": eeg, "Fs": FS, "ch_labels": channels})
 
-    values = both_missing(pair, 41, 1)  # in the epochs starting at 28, 32, 36 and 40 s
+    values = both_missing(pair, 41, 1, original_rule())  # in the epochs starting at 28, 32, 36 and 40 s
     assert np.isfinite(values).all()
     assert np.flatnonzero((values != clean).any(axis=1)).tolist() == [7, 8, 9, 10]
     # 12 of the 16 s of the epoch at 40 s (3 of the 8 channel-quarters): one window left in this pair
-    values = both_missing(CHANNELS, 41, 12)
-    other = ["F3_C3", "F4_C4"]
-    alone = per_epoch_values(feature, run([feature], None, {"eeg_data": DATA["eeg_data"][other], "Fs": FS,
-                                                            "ch_labels": other}))
+    values = both_missing(CHANNELS, 41, 12, original_rule())
+    alone = other_pair_alone(feature)
     np.testing.assert_array_equal(values[10], alone[10])
+    assert np.isfinite(values).all()
+
+    # the defaults: no pair left in those epochs (two channels), or only the other pair (four)
+    values = both_missing(pair, 41, 1, None)
+    gap = [7, 8, 9, 10]
+    assert np.flatnonzero(np.isnan(values).any(axis=1)).tolist() == gap and np.isnan(values[gap]).all()
+    np.testing.assert_array_equal(np.delete(values, gap, axis=0), np.delete(clean, gap, axis=0))
+    values = both_missing(CHANNELS, 41, 12, None)
+    gap = epochs_with(values, 41, 53)
+    assert gap == list(range(7, 14))
+    np.testing.assert_array_equal(values[gap], alone[gap])
     assert np.isfinite(values).all()
 
 
@@ -564,18 +667,32 @@ def test_coherence_of_clean_epochs_at_a_non_integer_rate():
     assert (values == 0).all() and divide == 142  # one warning per pair per epoch
 
 
-def test_known_default_call_fails_with_staggered_pair_gaps_until_step_5():
-    """The 40 s epoch passes the aggregate NaN check, but connectivity_corr
-    gives hilbert an empty array after removing either channel's NaNs."""
+def test_known_failure_with_staggered_pair_gaps_with_the_original_rule():
+    """With the original missing-data rule only (the default before 5b): the
+    40 s epoch passes its aggregate NaN check, but connectivity_corr gives
+    hilbert an empty array after removing either channel's NaNs, so a call
+    with all features fails (with 64 s epochs and 50 % overlap it does not).
+    At the defaults (the reference package's rule, since 5b) the pair is left
+    out of the epochs that hold a part of either gap ([40, 56) s): they have
+    the values of the other pair alone, and every feature has values."""
     data = with_gap(CHANNELS, "C3_O1", 40, 8)
     edge_cases.set_values(data["eeg_data"], "C4_O2", 48 * FS, 56 * FS, np.nan)
     with pytest.raises(ValueError, match="Feature function not found: connectivity_corr") as raised:
-        run(None, data=data)
+        run(None, original_rule(), data)
     cause = raised.value.__context__
     assert isinstance(cause, ValueError) and str(cause) == "N must be positive."
-
-    longer = run(None, change(EPOCH_LENGTH=64, EPOCH_OVERLAP=50), data)
+    longer = run(None, original_rule(EPOCH_LENGTH=64, EPOCH_OVERLAP=50), data)
     assert np.isfinite(per_epoch_values("connectivity_corr", longer)).all()
+
+    out = run(None, None, data)
+    for feature in CONNECTIVITY:
+        values = per_epoch_values(feature, out)
+        gap = epochs_with(values, 40, 56)
+        assert gap == list(range(7, 14))
+        np.testing.assert_array_equal(values[gap], other_pair_alone(feature)[gap])
+        assert np.isfinite(values).all()
+    assert np.isfinite(per_epoch_values("connectivity_corr", run(None, change(EPOCH_LENGTH=64, EPOCH_OVERLAP=50),
+                                                                 data))).all()
 
 
 def test_feature_set_all_is_read_from_params():

@@ -588,9 +588,14 @@ def NEURAL_parameters():
     # How missing samples (NaN) are handled (MISSING_DATA_RULES above): 'reference', as
     # neural_eeg_features 0.6.1 (EPOCH_IGNORE_PRC_NANS then an integer limit for the spectral,
     # FD and amplitude features only; whole pairs left out for connectivity; finite medians;
-    # empty channels kept); 'original' (for now the default), as the original NEURAL.
-    params['MISSING_DATA_RULE'] = 'original'
+    # empty channels kept); 'original', as the original NEURAL.
+    params['MISSING_DATA_RULE'] = 'reference'
 
-    params['EPOCH_IGNORE_PRC_NANS'] = 50  # if epoch has â‰¥ EPOCH_IGNORE_PRC_NANS (percent) then ignore
+    # Missing samples allowed in an epoch, in percent: 20, as neural_eeg_features 0.6.1
+    # (FeatureConfig.max_nan_percent). With 'reference' an epoch is used by the spectral, FD and
+    # amplitude features if fewer than int(n * EPOCH_IGNORE_PRC_NANS // 100) of its n samples
+    # are missing; with 'original' (the original NEURAL: 50) by every feature if less than
+    # EPOCH_IGNORE_PRC_NANS percent are missing.
+    params['EPOCH_IGNORE_PRC_NANS'] = 20
 
     return params

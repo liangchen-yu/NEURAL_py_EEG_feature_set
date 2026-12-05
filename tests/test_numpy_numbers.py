@@ -259,13 +259,25 @@ def test_boundary_settings_with_numpy_numbers(key, value, features):
 
 
 def test_the_nan_threshold_is_not_rounded():
-    """49.99 % of an epoch missing is below 50 %; in float16 it would round to 50."""
+    """With the original NEURAL's missing-data rule: 49.99 % of an epoch
+    missing is below 50 %; in float16 it would round to 50. At the defaults
+    (the reference package's rule, since 5b) amplitude uses an epoch of 1,024
+    samples with fewer than int(1024 * 20 // 100) = 204 missing, for 20 as
+    every kind of number that holds it; 19.9 gives 203, not 204."""
     x = EEG[:10000 // 64 * 64].copy()
     x[:2047, 0] = np.nan  # of 4096 samples
-    params = {"EPOCH_LENGTH": 64, "EPOCH_OVERLAP": 0}
+    params = {"EPOCH_LENGTH": 64, "EPOCH_OVERLAP": 0, "MISSING_DATA_RULE": "original"}
     expected = run(["spectral_power"], settings(EPOCH_IGNORE_PRC_NANS=49.98, **params), eeg=x)
     same(run(["spectral_power"], settings(EPOCH_IGNORE_PRC_NANS=50, **params), eeg=x),
          run(["spectral_power"], settings(EPOCH_IGNORE_PRC_NANS=np.float16(50), **params), eeg=x))
     x[:2048, 0] = np.nan
     assert np.isnan(run(["spectral_power"], settings(EPOCH_IGNORE_PRC_NANS=np.float16(50), **params), eeg=x)[0][0, 0]).all()
     assert np.isfinite(expected[0][0, 0]).all()
+
+    x = EEG.copy()
+    x[:203, 0] = np.nan  # of the first epoch's 1,024 samples
+    used = run(["amplitude_env_mean"], settings(), eeg=x)
+    assert np.isfinite(used[0][0, 0]).all()
+    for kind in kinds_of(20):
+        same(run(["amplitude_env_mean"], settings(EPOCH_IGNORE_PRC_NANS=kind(20)), eeg=x), used)
+    assert np.isnan(run(["amplitude_env_mean"], settings(EPOCH_IGNORE_PRC_NANS=19.9), eeg=x)[0][0, 0]).all()
