@@ -169,7 +169,7 @@ def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
         if NEURAL_parameters.filter_rule(params) == "reference" and utils.filter_bands(frequency_bands) and filtered is None:
             utils.check_bandpass(utils.filter_bands(frequency_bands), Fs, len(x), "amplitude freq_bands")
             utils.check_finite_samples(x, "x")
-        utils.check_feature_settings(feat_name, params, Fs)
+        utils.check_feature_settings(feat_name, params, Fs, len(x))
         reference_bands = NEURAL_parameters.filter_rule(params) == "reference" and utils.filter_bands(frequency_bands)
         return np.full(len(utils.filter_bands(frequency_bands)) if reference_bands else len(frequency_bands) or 1,
                        np.nan)
@@ -183,8 +183,8 @@ def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
             band_samples = np.array(filtered[band_index], dtype=float)
             try:
                 band_features[band_index] = _band_value(feat_name, band_samples, rule)
-            except:
-                raise ValueError("Feature function not found: %s" % feat_name)
+            except Exception as error:
+                raise utils.feature_error(feat_name, error) from error
         return band_features
 
     band_count = len(frequency_bands)
@@ -212,7 +212,7 @@ def main_amplitude(x, Fs, feat_name, params=None, filtered=None):
 
         try:
             band_features[band_index] = _band_value(feat_name, band_samples, rule)
-        except:
-            raise ValueError("Feature function not found: %s" % feat_name)
+        except Exception as error:
+            raise utils.feature_error(feat_name, error) from error
 
     return band_features

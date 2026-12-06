@@ -288,3 +288,53 @@ def test_a_constant_channel_paired_with_noise():
     assert epochs.shape == (45, 4)
     assert np.isfinite(epochs).all() and (np.abs(epochs) <= 1).all()
     np.testing.assert_allclose(epochs[0, :2], CONSTANT_PAIR_FIRST_EPOCH, rtol=RTOL, atol=ATOL)
+
+
+# envelope_correlation's input lengths: every length from 2 to 64 samples, the
+# powers of two up to 4096 and 1000, and 20 seeded random lengths up to 8192
+ENVELOPE_LENGTHS = sorted(set(range(2, 65)) | {128, 256, 512, 1000, 1024, 2048, 4096}
+                          | set(np.random.default_rng(11).integers(2, 8193, 20).tolist()))
+
+
+def test_the_reference_rule_never_calls_pearsonr(monkeypatch):
+    """With the reference rule (the default) every correlation is the
+    reference package's formula, never scipy.stats.pearsonr (which warns on
+    nearly constant envelopes), whatever the length or the values. Made to
+    raise, pearsonr is not reached by envelope_correlation on envelopes of
+    each length of ENVELOPE_LENGTHS (seeded squared noise, whose correlation
+    is numpy's corrcoef to 1e-12; a constant envelope, NaN; a nearly constant
+    one, a number), nor by connectivity_corr through generate_all_features at
+    64, 128 and 256 Hz (16 s epochs of 1024, 2048 and 4096 samples), all
+    without warnings. With the original rule it is reached, and fails."""
+    calls = []
+
+    def pearsonr(*args, **kwargs):
+        calls.append(len(args[0]))
+        raise AssertionError("scipy.stats.pearsonr called")
+
+    monkeypatch.setattr(connectivity_features.stats, "pearsonr", pearsonr)
+    reference = {"MISSING_DATA_RULE": "reference"}
+    rng = np.random.default_rng(7)
+    labels = ["C3-O1", "C4-O2"]
+    with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
+        warnings.simplefilter("error")
+        for n in ENVELOPE_LENGTHS:
+            env1, env2 = rng.normal(size=(2, n)) ** 2
+            assert connectivity_features.envelope_correlation(env1, env2, reference) == pytest.approx(
+                np.corrcoef(env1, env2)[0, 1], rel=0, abs=1e-12), n
+            assert np.isnan(connectivity_features.envelope_correlation(env1, np.full(n, 2.5), reference)), n
+            nearly = 2.5 + 1e-12 * rng.normal(size=n)
+            assert np.isfinite(connectivity_features.envelope_correlation(nearly, env2, reference)), n
+        for fs in (64, 128, 256):
+            x = rng.normal(scale=20.0, size=(64 * fs, 2))
+            data = {"eeg_data": pd.DataFrame(x, columns=labels), "Fs": fs, "ch_labels": labels}
+            median_ch = generate_all_features.generate_all_features(data, feat_set=["connectivity_corr"])[3]
+            assert np.isfinite(median_ch.to_numpy(dtype=float)).all(), fs
+    assert calls == []
+    with pytest.raises(AssertionError, match="^scipy.stats.pearsonr called$"):
+        connectivity_features.envelope_correlation(env1, env2, {"MISSING_DATA_RULE": "original"})
+    params = NEURAL_parameters.NEURAL_parameters()
+    params["MISSING_DATA_RULE"] = "original"
+    with pytest.raises(ValueError, match="^Feature connectivity_corr failed: AssertionError: scipy.stats.pearsonr"):
+        generate_all_features.generate_all_features(data, feat_set=["connectivity_corr"], params=params)
+    assert len(calls) == 2

@@ -26,7 +26,9 @@ spectral, FD and amplitude features, the spectral features and FD are NaN for an
 missing sample, and a pair with a missing sample is left out of connectivity), which changes the
 default values of all these features; with it, values that are undefined on a flat channel or with
 zero power are NaN, and the connectivity features pair channels by the reference package's label
-rules (see "Changes to match neural_eeg_features 0.6.1").
+rules (see "Changes to match neural_eeg_features 0.6.1"). Settings that fail in a feature's
+calculation are rejected before any epoch with a `ValueError` naming them, and an error in a
+feature's calculation names the feature and the error.
 With the original settings passed as `params`, the results are those described above: the
 original settings restore the original's settings, not its exact outputs, as the corrections
 above (removed features, bias-corrected moments, independent band bins, complete epochs only)
@@ -48,8 +50,10 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   the coherence max and max-frequency branches of `connectivity_features.connectivity_coh` are
   removed. Kept internally: `rEEG_CV` still computes the rEEG sample SD / mean, `rEEG_asymmetry`
   the margins and median, and `connectivity_coh_mean` the shared coherence calculation.
-  - `generate_all_features`: `feats_median_ch` still keeps the first 98 columns (`[:98]`
-    unchanged). The same explicit feature list gives the same `feats_median_ch` columns as
+  - `generate_all_features`: `feats_median_ch` is still preallocated with the first 98 columns
+    (`[:98]` unchanged; not a cap: a non-IBI column past the 98th is added when its values are
+    assigned, and only IBI columns past the 98th are left out). The same explicit feature list
+    gives the same `feats_median_ch` columns as
     before. A default call (`feat_set=None`) changes from 98 to 74 columns: the 28 columns of
     the removed features (7 features x 4 bands) are gone, and as the full set now has only 74
     columns, the 4 IBI columns (always NaN in `feats_median_ch`) now fall inside `[:98]`; before,
@@ -558,6 +562,54 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     and `tests/test_channel_labels.py`. The reference fixture comparisons are unchanged: 162 of 170
     pass, the 8 IBI summaries wait for step 6.
   - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 14.
+- **Settings checks, error messages and two small fixes** (step d). No output changes at the
+  defaults or with the original settings; nondefault settings that failed now fail earlier, with a
+  clearer `ValueError`.
+  - Settings checked before any epoch with either missing-data rule
+    (`utils.check_calculation_settings`; with `'reference'` also before each feature function's
+    NaN shortcut): the spectral and connectivity `method` ('PSD', 'robust-PSD', 'bartlett-PSD'
+    or 'periodogram', in any case), FD's `method` ('higuchi', 'katz' or None) and Higuchi's
+    `qmax` (at least the scales 1 and 2, the largest at most half the epoch),
+    `coherence_zero_level` ('analytic' or '' for none), `coherence_zero_alpha` (a single real
+    number, a Python or NumPy scalar, with either hop rule, whatever the bands and windows: not
+    an array, a list, True or False; with `HOP_RULE = 'reference'` also a finite negative alpha
+    when an epoch has 3 or more windows, 13 at the defaults, as the analytic threshold is then
+    complex; with `'original'` any number is accepted, as before. Verified with -0.05 and -1:
+    with the original hop rule and four windows numpy's power gives NaN and a `RuntimeWarning`,
+    so no coherence is set to 0; with two windows per epoch the threshold is 1 - alpha with either
+    hop rule, every coherence 0, without a warning), `FILTER_REPLACE_ARTEFACTS` (a string, with the original filter), the
+    amplitude bands with the original filter (a list of [low, high] bands) and, with
+    `HOP_RULE = 'original'`, window lengths and overlaps that give a hop of 0 or no window. A setting is
+    rejected exactly when the calculation raises on a recording that exercises it (a valid
+    hemisphere pair and non-flat signal), and then whatever the data, as the reference package
+    checks its settings: also on a recording that never reaches that calculation, where it gave
+    NaN (two channels on the same side with `coherence_zero_level = 'nope'`; a pair of zero
+    channels with `qmax = 1` and the reference rule). Values that compute stay accepted (e.g. an
+    alpha above 1, a `qmax` of 6.5, an overlap of 150 % with the original hop rule). The one
+    exception is `coherence_zero_level = 'surr'` (the surrogate threshold): it failed whenever a
+    surrogate threshold was computed, and otherwise returned NaN; rejected up front because it
+    never produced a value, whatever the bands and channels.
+  - `coherence_zero_level = ''` (no threshold, the reference package's 'none') works; it failed
+    wherever a coherence was computed ('.lower' was compared without being called), and returned
+    NaN where none was (no band with an FFT bin, or no pair).
+  - Errors inside a feature's calculation: `ValueError("Feature <name> failed: <error type>:
+    <message>")` raised from the error (`utils.feature_error`), in each `main_*` function, also for
+    an empty message (`RuntimeError()`: `Feature <name> failed: RuntimeError: `); before,
+    `ValueError("Feature function not found: <name>")` whatever had failed. The type is unchanged;
+    `KeyboardInterrupt` and `SystemExit` are no longer turned into it.
+  - With `MISSING_DATA_RULE = 'reference'`: `spectral_diff` with a single spectral window per
+    epoch is NaN without numpy's "Mean of empty slice" warning, as in the reference package (its
+    bands are checked first: an invalid band raises with one window too, as before); with
+    `HOP_RULE = 'reference'`, the end weights of a `'hamm'` rEEG range window are halved for an odd
+    number of samples, as in the reference package (before: for 2 and 3 samples only, as every
+    other window still does: ordinary `'hamm'` epochs are unchanged with either hop rule).
+    Through `generate_all_features` neither is reached at the defaults (a 16 s epoch has 13
+    spectral windows). A direct `spectral_diff` call at the defaults on an input with a single
+    window (shorter than 5 s at 64 Hz) now returns NaN without the warning with `'reference'`
+    (before: NaN with the warning).
+  - Runtime at the defaults: about 2.5 to 2.9 times that at the original settings, depending on
+    recording length and machine (here 2.7 times for 5 min, 2.5 times for 60 min).
+  - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 15.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

@@ -452,10 +452,11 @@ def test_a_known_failure_is_matched_exactly(monkeypatch):
         try:
             planted_cause()
         except ZeroDivisionError:
-            raise ValueError("Feature function not found: " + feat_set[0])
+            raise ValueError("Feature %s failed: ZeroDivisionError: planted cause" % feat_set[0])
 
     monkeypatch.setattr(generate_all_features, "generate_all_features", failing)
-    entry = (ValueError, "Feature function not found: FD", "planted_cause", ZeroDivisionError, "planted cause", "6")
+    entry = (ValueError, "Feature FD failed: ZeroDivisionError: planted cause", "planted_cause", ZeroDivisionError,
+             "planted cause", "6")
     monkeypatch.setitem(KNOWN_FAILURES, ("64 Hz", "FD"), entry)
     with pytest.raises(KnownExtractorFailure, match=r"^FD on 64 Hz, until step 6 "):
         neural_getter()("64 Hz", "FD")

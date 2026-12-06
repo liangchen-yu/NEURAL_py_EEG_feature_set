@@ -267,7 +267,13 @@ def gen_epoch_window(L_overlap, L_epoch, win_type, Fs, GEN_PSD=None, hop_rule="r
         L_hop = hop_length(L_epoch, L_overlap, hop_of or ("spectral" if GEN_PSD else "epoch"), win_type)
         win_epoch = get_window(L_epoch, win_type)
         win_epoch = np.roll(win_epoch, math.floor(len(win_epoch) / 2))
-        if not GEN_PSD and win_type == "hamm" and L_epoch // 2 == 1:
+        # The end weights of a 'hamm' rEEG range window (hop_of 'range') of an
+        # odd number of samples are halved, as in neural_eeg_features 0.6.1
+        # (reeg.range_trace, its only such weighting). Every other window
+        # keeps the original rule, as before step d: the end weights halved
+        # for 2 and 3 samples (L // 2 == 1), as in the original branch below.
+        halved = L_epoch % 2 == 1 if hop_of == "range" else L_epoch // 2 == 1
+        if not GEN_PSD and win_type == "hamm" and halved:
             win_epoch[0] = win_epoch[0] / 2
             win_epoch[-1] = win_epoch[-1] / 2
         return L_hop, L_epoch, win_epoch
@@ -847,18 +853,24 @@ def _check_original_filter_band(low, high, Fs, name):
                              % (name, low, high, which, Fs / 2))
 
 
-def check_feature_settings(feat_name, settings, Fs):
+def check_feature_settings(feat_name, settings, Fs, n_samples):
     """Raise ValueError naming the setting if a band or the window name that
     the feature feat_name uses, with these settings of its group (as its
-    feature function gets them), cannot be used in its calculation. Pure: plain
+    feature function gets them), cannot be used in its calculation, or one of
+    the settings of check_calculation_settings (called last; n_samples, the
+    samples of an epoch, is for it). Pure: plain
     comparisons, no state; it computes nothing. With
     params['MISSING_DATA_RULE'] = 'reference', generate_all_features calls it
     for each requested feature once, before any epoch is cut
     (check_reference_settings), and each feature function before it returns
     NaN without computing (missing samples, or no channel pair), so a setting
-    rejected on a complete recording is rejected on any, as
-    neural_eeg_features 0.6.1 checks its settings once, up front. A setting
-    is rejected only if the calculation on a complete recording rejects it:
+    is rejected whatever the data, as neural_eeg_features 0.6.1 checks its
+    settings once, up front. The parity rule: a setting is rejected up front
+    exactly when the calculation raises on a recording that exercises it (a
+    valid hemisphere pair, non-flat signal); also, then, on a recording that
+    never reaches that calculation (no pair, flat channels), where it gave
+    NaN. The one exception, coherence_zero_level 'surr', is rejected whatever
+    the calculation gives (check_calculation_settings):
 
     - spectral: each band of 'freq_bands' (the features of BAND_FEATURES)
       and 'total_freq_bands' (TOTAL_BAND_FEATURES), as main_spectral
@@ -882,14 +894,10 @@ def check_feature_settings(feat_name, settings, Fs):
     - rEEG's 'APPLY_LOG_LINEAR_SCALE' true or false (gen_rEEG's 'if').
 
     The window lengths, overlaps and FFT lengths are checked where they were
-    (both rules); methods, 'qmax', 'coherence_zero_level',
-    'coherence_surr_iter' (read only with the zero level 'surr'),
-    'coherence_zero_alpha' (whether a negative one fails depends on the
-    number of windows),
-    'FILTER_REPLACE_ARTEFACTS', a flat band of the original amplitude filter
-    and, with HOP_RULE 'original', the window lengths and overlaps (nothing
-    checks them with that rule, as before) are not checked here (step
-    d1)."""
+    (both rules); the methods, 'qmax', the coherence threshold,
+    'FILTER_REPLACE_ARTEFACTS', the band layout of the original amplitude
+    filter and, with HOP_RULE 'original', the window lengths and overlaps by
+    check_calculation_settings (with either missing-data rule)."""
     from NEURAL_py_EEG import NEURAL_parameters, spectral_features  # they import this module
 
     group = "FD" if feat_name in ("FD", "fd_higuchi", "fd_katz") else feat_name.split("_")[0]
@@ -929,6 +937,330 @@ def check_feature_settings(feat_name, settings, Fs):
         if not (isinstance(window, str) and window.lower() in WINDOW_NAMES):
             raise ValueError("params[%r]['window_type'] must be one of %s; got %r"
                              % (group, ", ".join(WINDOW_NAMES), window))
+    check_calculation_settings(feat_name, settings, Fs, n_samples)
+
+
+def feature_error(feat_name, error):
+    """The ValueError a feature function (main_spectral, main_fd,
+    main_amplitude, main_rEEG, main_connectivity) raises, from error, when
+    feat_name's calculation fails: "Feature <name> failed: <error type>:
+    <error message>", also for an empty message (it then ends in ": "). Before
+    step d every such error read "Feature function not found: <name>",
+    whatever had failed. Still a ValueError, so a caller that catches it is
+    unchanged."""
+    return ValueError("Feature %s failed: %s: %s" % (feat_name, type(error).__name__, error))
+
+
+# The spectrum methods gen_spectrum knows (in any case), for the spectral and
+# connectivity 'method'; and the fills of filter_butterworth_withnans.
+SPECTRUM_METHODS = ("PSD", "robust-PSD", "bartlett-PSD", "periodogram")
+FILL_NAMES = ("nans", "zeros", "linear_interp", "cubic_interp")
+
+
+def _spectrum_method(feat_name, settings):
+    """The method of the spectra feat_name computes (lower case), or None if
+    it computes none from settings['method']: spectral_flatness,
+    spectral_entropy and spectral_edge_frequency (spectral_power and its
+    relative power use the periodogram, spectral_diff its own spectrogram);
+    connectivity_BSI; connectivity_coh_mean after its switch (periodogram and
+    robust-PSD: Bartlett's PSD with the analytic threshold, else Welch's).
+    ValueError naming the setting for a method gen_spectrum does not know."""
+    from NEURAL_py_EEG import spectral_features  # it imports this module
+
+    group = feat_name.split("_")[0]
+    if feat_name not in spectral_features.METHOD_FEATURES + ("connectivity_BSI", "connectivity_coh_mean"):
+        return None
+    method = settings["method"]
+    if not (isinstance(method, str) and method.lower() in [m.lower() for m in SPECTRUM_METHODS]):
+        raise ValueError("params[%r]['method'] must be %s or %r (in any case); got %r"
+                         % (group, ", ".join(repr(m) for m in SPECTRUM_METHODS[:-1]), SPECTRUM_METHODS[-1],
+                            method))
+    method = method.lower()
+    if feat_name == "connectivity_coh_mean" and method in ("periodogram", "robust-psd"):
+        level = settings["coherence_zero_level"]
+        if not isinstance(level, str):  # connectivity_coh reads level.lower() for the switch
+            raise ValueError("params['connectivity']['coherence_zero_level'] must be 'analytic' or '' (no "
+                             "threshold); got %r" % (level,))
+        method = "bartlett-psd" if level.lower() == "analytic" else "psd"
+    return method
+
+
+def _original_hop_window_problem(settings, Fs, method, rEEG):
+    """With params['HOP_RULE'] = 'original': why the windows of settings
+    ('L_window', 'overlap', 'window_type', 'n_fft') cannot be used, or None.
+    The arithmetic of gen_epoch_window's original branch and the steps of the
+    calculation that fail on it: gen_STFT for the windows of a spectrum
+    (method, lower case; Bartlett's: no overlap) fails for a hop of 0 or not
+    finite, a negative window, or a window of 0 samples without 'n_fft' (an
+    FFT of 0 points); rEEG's range windows (rEEG, gen_rEEG) for a hop of 0
+    or a window of no sample (its sample indices are then floats: IndexError;
+    get_window fails first for a negative one of some types). A window name
+    get_window does not know is left to the window-name check."""
+    try:
+        length = math.floor(plain_number(settings["L_window"]) * plain_number(Fs))
+    except (ValueError, OverflowError, TypeError):
+        return "a window length that is not finite"
+    overlap = plain_number(settings["overlap"])
+    if rEEG:
+        window = settings["window_type"]
+        base = length - 1 if window == "hamm" else length + 1 if window == "hann" else length
+        try:
+            hop = math.ceil(base * ((100 - overlap) / 100))
+        except (ValueError, OverflowError, TypeError):
+            return None  # an overlap that is not a number: rejected by the overlap check
+        if hop == 0:
+            return "a hop of 0 samples"
+        return "a window of %d samples" % length if length < 1 else None
+    if method == "bartlett-psd":
+        overlap = 0
+    with np.errstate(invalid="ignore"):
+        hop = np.ceil((length - 1) * ((100 - overlap) / 100))
+    if not np.isfinite(hop) or hop == 0:
+        return "a hop of %s samples" % ("0" if hop == 0 else hop)
+    if length < 0:
+        return "a window of %d samples" % length
+    if length == 0 and settings.get("n_fft") is None:
+        return "a window of 0 samples and no 'n_fft'"
+    return None
+
+
+def _higuchi_problem(kmax, n_samples):
+    """Why fd_higuchi fails with kmax (params['FD']['qmax']) on n_samples
+    samples, or None: fewer than two scales (a line through one point, or
+    none: kmax below 2, NaN, not a number), a scale not computable (infinity),
+    or a largest scale above half the epoch (a curve length without any
+    difference). kmax "Nope" (fd_higuchi's default) is len(x) / 10."""
+    from NEURAL_py_EEG import fd_features  # it imports this module
+
+    try:
+        if isinstance(kmax, str) and kmax == "Nope":
+            kmax = int(np.floor(n_samples / 10))
+        scales = fd_features.higuchi_scales(kmax)
+    except (TypeError, ValueError, OverflowError):
+        return "Higuchi's scales cannot be computed from it"
+    if len(scales) < 2:
+        return "Higuchi needs at least the scales 1 and 2"
+    if n_samples is not None and n_samples < 2 * scales[-1]:
+        return "its largest scale, %d, is above half the epoch of %d samples" % (scales[-1], n_samples)
+    return None
+
+
+def check_coherence_alpha(settings):
+    """Raise ValueError naming params['connectivity']['coherence_zero_alpha']
+    unless it is a single real number (_single_real_number) where the
+    analytic threshold is selected (coherence_zero_level 'analytic'), whatever
+    the bands, windows and channels, as the reference package's
+    ConnectivityConfig checks alpha. check_calculation_settings calls it (so
+    generate_all_features and each shortcut of a direct call), and
+    main_connectivity calls it for connectivity_coh_mean before computing, in
+    every direct call, with either rule. generate_all_features' structure
+    check rejects such a value before it."""
+    level, alpha = settings["coherence_zero_level"], settings["coherence_zero_alpha"]
+    if isinstance(level, str) and level == "analytic" and not _single_real_number(alpha):
+        raise ValueError("params['connectivity']['coherence_zero_alpha'] must be a single real number (a Python "
+                         "or NumPy scalar, not True or False, an array or a list); got %r" % (alpha,))
+
+
+def _single_real_number(value):
+    """True for a Python or NumPy real scalar (an int or a float, NaN and
+    infinity included), not True or False, a complex number, an array (also
+    one of no dimension) or a list."""
+    return isinstance(value, (int, float, np.integer, np.floating)) and not isinstance(value, (bool, np.bool_))
+
+
+def _coherence_threshold_problem(settings, Fs, n_samples, method):
+    """(setting, why) if the analytic coherence threshold of connectivity_coh
+    cannot be computed with these settings on epochs of n_samples samples,
+    else None: its expressions for the hop rule, evaluated as there. The
+    reference hop rule: the actual number of windows (coherence_window_count;
+    fewer than 2: no threshold), 1 - alpha ** (1 / (count - 1)) as a real
+    NumPy float (a negative alpha gives a complex number unless count is 2).
+    The original: the nominal number floor(n / (Fs * L_window)), a division
+    that fails for an 'L_window' of 0, then numpy's arithmetic."""
+    from NEURAL_py_EEG import NEURAL_parameters, connectivity_features  # they import this module
+
+    alpha = settings["coherence_zero_alpha"]
+    if NEURAL_parameters.hop_rule(settings) == "original":
+        window = plain_number(Fs) * plain_number(settings["L_window"])
+        if window == 0:
+            return "L_window", "the nominal number of windows, floor(n / (Fs * L_window)), divides by 0"
+        count = np.floor(n_samples / window)
+    else:
+        count = connectivity_features.coherence_window_count(n_samples, Fs, dict(settings, method=method))
+        if count < 2:
+            return None
+    try:
+        with warnings.catch_warnings(), np.errstate(all="ignore"):
+            warnings.simplefilter("ignore")
+            threshold = 1 - alpha ** (1 / (count - 1))
+            if NEURAL_parameters.hop_rule(settings) != "original":
+                threshold = np.float64(threshold)
+            bool(threshold.size != 0)
+            bool((np.zeros(1) < threshold).any())
+    except (TypeError, ValueError, ZeroDivisionError, AttributeError, OverflowError):
+        return "coherence_zero_alpha", ("the threshold 1 - alpha ** (1 / (windows - 1)) is not a real number "
+                                        "with %g windows per epoch" % count)
+    return None
+
+
+def check_original_hop_windows(feat_name, settings, Fs):
+    """With params['HOP_RULE'] = 'original' (with 'reference'
+    NEURAL_parameters.check_windows checks them): raise ValueError naming
+    'L_window' and 'overlap' if the windows of feat_name (settings: its
+    group's) cannot be used (_original_hop_window_problem). The windows of the
+    spectral and connectivity features that use them (spectral_diff,
+    connectivity_coh_mean, and a spectrum method other than the periodogram)
+    and rEEG's range windows (feat_name 'rEEG' or any rEEG feature). The hop
+    rule is read only for these."""
+    from NEURAL_py_EEG import NEURAL_parameters  # it imports this module
+
+    group = feat_name.split("_")[0]
+    if group not in ("spectral", "connectivity", "rEEG"):
+        return
+    method = None if group == "rEEG" else _spectrum_method(feat_name, settings)
+    windowed = group == "rEEG" or feat_name in ("spectral_diff", "connectivity_coh_mean") or (
+        method is not None and method != "periodogram")
+    if not windowed or NEURAL_parameters.hop_rule(settings) != "original":
+        return
+    problem = _original_hop_window_problem(settings, Fs, None if group == "rEEG" else (method or "psd"),
+                                           group == "rEEG")
+    if problem is not None:
+        raise ValueError("params[%r]['L_window'] = %r s and ['overlap'] = %r %% give %s at %g Hz with "
+                         "params['HOP_RULE'] = 'original'; use windows of at least two samples and an overlap "
+                         "from 0 to 99 %%" % (group, settings["L_window"], settings["overlap"], problem,
+                                              plain_number(Fs)))
+
+
+def check_calculation_settings(feat_name, settings, Fs, n_samples):
+    """Raise ValueError naming the setting and its accepted values if one of
+    these settings of the feature feat_name (settings: its group's, as its
+    feature function gets them) makes its calculation fail on a complete
+    recording, with epochs of n_samples samples:
+
+    - 'method': spectral_flatness, spectral_entropy and
+      spectral_edge_frequency, connectivity_BSI and connectivity_coh_mean:
+      one of SPECTRUM_METHODS, in any case; FD: 'higuchi' or 'katz' (or None);
+    - params['FD']['qmax'] (Higuchi): at least the scales 1 and 2, the
+      largest at most half the epoch (_higuchi_problem);
+    - 'coherence_zero_level' (connectivity_coh_mean, where a band has a bin):
+      'analytic' or '' (no threshold). 'surr' (the surrogate threshold) is
+      rejected whatever the bands, the one exception to the rule below: it
+      failed whenever a surrogate threshold was computed, and otherwise (no
+      pair, no band with an FFT bin) returned NaN, so it never produced a
+      value. 'coherence_surr_iter', read only with 'surr', is never used;
+    - 'coherence_zero_alpha' with 'analytic': a single real number (a Python
+      or NumPy scalar, not True or False, an array or a list: an array of two
+      values fails on a pair), whatever the bands and windows, as the
+      reference package checks its alpha (generate_all_features' structure
+      check rejects any other value first; a feature function gets NumPy
+      scalars and arrays of no dimension as numbers, plain_settings). The
+      threshold of the hop rule must be a real number
+      (_coherence_threshold_problem). With
+      params['HOP_RULE'] = 'reference' a negative alpha is rejected when an
+      epoch has 3 or more windows (13 at the defaults: 1 - alpha ** (1 / 12)
+      is complex); with 'original' any number is accepted, as numpy's power
+      computes with it (a negative alpha gives NaN with numpy's
+      RuntimeWarning, so no coherence is set to 0); a value that is not a
+      number is rejected with either;
+    - 'FILTER_REPLACE_ARTEFACTS', with params['FILTER_RULE'] = 'original'
+      and a band to filter (amplitude, FD, rEEG, connectivity_corr): a
+      string (filter_butterworth_withnans reads its lower case);
+    - params['amplitude']['freq_bands'] with the original filter: a list of
+      [low, high] bands (main_amplitude reads band[0] and band[1]);
+    - with params['HOP_RULE'] = 'original', the window lengths and overlaps of
+      the spectral, connectivity and rEEG windows where they are used
+      (check_original_hop_windows; with 'reference' NEURAL_parameters.
+      check_windows checks them).
+
+    A value is rejected exactly when the calculation raises with it on a
+    recording that exercises it (the parity rule of check_feature_settings),
+    except 'surr' (above): e.g. an unknown 'FILTER_REPLACE_ARTEFACTS' string, a
+    'qmax' of 6.5 or an alpha above 1 are accepted, as they compute. Pure and cheap:
+    plain arithmetic, no data, no random number. With
+    params['MISSING_DATA_RULE'] = 'reference' check_feature_settings calls
+    it (generate_all_features before any epoch is cut, the feature functions
+    before a shortcut); with 'original' generate_all_features calls it
+    before any epoch is cut (check_original_rule_settings)."""
+    from NEURAL_py_EEG import NEURAL_parameters, spectral_features  # they import this module
+
+    group = "FD" if feat_name in ("FD", "fd_higuchi", "fd_katz") else feat_name.split("_")[0]
+    name = "params[%r]" % group
+    method = _spectrum_method(feat_name, settings)
+
+    if feat_name == "FD":
+        fd_method = settings.get("method")
+        if not (fd_method is None or (isinstance(fd_method, str) and fd_method in ("higuchi", "katz"))):
+            raise ValueError("params['FD']['method'] must be 'higuchi' or 'katz' (or None: 'higuchi'); got %r"
+                             % (fd_method,))
+    if feat_name == "fd_higuchi" or (feat_name == "FD" and settings.get("method") in (None, "higuchi")):
+        problem = _higuchi_problem(settings["qmax"], n_samples)
+        if problem is not None:
+            raise ValueError("params['FD']['qmax'] must be a number from 2 up to a largest scale of half the epoch "
+                             "(Higuchi's kmax): %s; got %r" % (problem, settings["qmax"]))
+
+    # The band filter of the original filter rule (filter_butterworth_withnans,
+    # for each band the feature filters: amplitude and rEEG for a nonempty
+    # 'freq_bands', FD for one with numbers, connectivity_corr always)
+    filters = group in ("amplitude", "FD", "rEEG") or feat_name == "connectivity_corr"
+    if filters and NEURAL_parameters.filter_rule(settings) == "original":
+        bands = settings["freq_bands"]
+        if group == "amplitude" and len(bands) != 0:
+            try:
+                for band in bands:
+                    band[1], band[0]
+            except (TypeError, IndexError):
+                raise ValueError("params['amplitude']['freq_bands'] must be a list of [low, high] bands, e.g. "
+                                 "[[1, 20]], with params['FILTER_RULE'] = 'original'; got %r" % (bands,)) from None
+        try:
+            filtering = np.atleast_2d(np.array(bands)).size > 0 if group == "FD" else (
+                group == "connectivity" or len(bands) != 0)
+        except ValueError:
+            filtering = False  # a ragged list: the calculation fails on it before any filter
+        if filtering:
+            fill = settings["FILTER_REPLACE_ARTEFACTS"]
+            try:
+                bool(fill.lower() == "nans")
+            except (AttributeError, TypeError, ValueError):
+                raise ValueError("%s['FILTER_REPLACE_ARTEFACTS'] must be a string (%s or %r) with "
+                                 "params['FILTER_RULE'] = 'original'; got %r"
+                                 % (name, ", ".join(repr(f) for f in FILL_NAMES[:-1]), FILL_NAMES[-1], fill)
+                                 ) from None
+
+    check_original_hop_windows(feat_name, settings, Fs)
+
+    if feat_name == "connectivity_coh_mean":
+        try:
+            n_fft = settings.get("n_fft")
+            n_fft = n_fft if n_fft is not None else math.floor(plain_number(settings["L_window"]) * plain_number(Fs))
+            has_bins = any(spectral_features._bins(band[0], band[1], n_fft, Fs).size
+                           for band in settings["freq_bands"])
+        except (TypeError, ValueError, IndexError, OverflowError):
+            has_bins = False  # the bands and FFT length are checked by the band and n_fft checks
+        level = settings["coherence_zero_level"]
+        # 'surr' whatever the bands (and, in generate_all_features, whether or
+        # not the recording has a pair): the one deliberate exception to the
+        # parity rule, as it never produced a value (an IndexError wherever a
+        # surrogate threshold was computed, else NaN)
+        if (isinstance(level, str) and level == "surr") or (
+                has_bins and not (isinstance(level, str) and (level == "analytic" or level.lower() == ""))):
+            raise ValueError("params['connectivity']['coherence_zero_level'] must be 'analytic' or '' (no "
+                             "threshold); 'surr' (the surrogate threshold) is not supported, as it never "
+                             "produced a value; got %r" % (level,))
+        check_coherence_alpha(settings)
+        if has_bins and level == "analytic" and n_samples is not None:
+            problem = _coherence_threshold_problem(settings, Fs, n_samples, method)
+            if problem is not None and problem[0] == "L_window":
+                raise ValueError("params['connectivity']['L_window'] must be above 0 s for the analytic coherence "
+                                 "threshold with params['HOP_RULE'] = 'original' (%s); got %r"
+                                 % (problem[1], settings["L_window"]))
+            if problem is not None:
+                # with the original hop rule numpy's power accepts any real alpha
+                # (a negative one gives NaN and a RuntimeWarning: no threshold)
+                accepted = ("a number" if NEURAL_parameters.hop_rule(settings) == "original" else
+                            "a number, not below 0 unless an epoch has 2 windows or fewer "
+                            "(params['HOP_RULE'] = 'reference')")
+                raise ValueError("params['connectivity']['coherence_zero_alpha'] must be %s: %s; got %r"
+                                 % (accepted, problem[1], settings["coherence_zero_alpha"]))
 
 
 def check_finite_samples(x, channel):

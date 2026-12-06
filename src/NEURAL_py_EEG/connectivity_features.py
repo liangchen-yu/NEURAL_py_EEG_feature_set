@@ -514,7 +514,15 @@ def connectivity_coh(
                     continue
                 coh_threshold = np.float64(1 - params_st["coherence_zero_alpha"] ** (1 / (count - 1)))
 
-        elif params_st["coherence_zero_level"].lower == "":
+        elif params_st["coherence_zero_level"].lower() == "":
+            # No threshold, as neural_eeg_features 0.6.1's threshold 'none'
+            # (before, '.lower' was compared without being called, so '' failed
+            # wherever a coherence was computed). With the reference hop rule a
+            # pair with fewer than two windows is NaN, as there
+            # (connectivity._raw_coherence), and as with 'analytic' above.
+            if NEURAL_parameters.hop_rule(params_st) == "reference" and coherence_window_count(
+                    min(len(x1), len(x2)), Fs, params_st) < 2:
+                continue
             coh_threshold = np.array([])
         else:
             raise ValueError(
@@ -1011,11 +1019,16 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
     check_connectivity_fft_length(feat_name, params, Fs)
 
     params, Fs = NEURAL_parameters.plain_settings(params), NEURAL_parameters.plain_number(Fs)
+    if feat_name == "connectivity_coh_mean":
+        # before any calculation, with either rule, with or without a pair (a
+        # pair would otherwise fail on an array: the threshold does not
+        # broadcast)
+        utils.check_coherence_alpha(params)
 
     freq_bands = np.array(params["freq_bands"])
     # Reject unusable bands before computing (as neural_eeg_features 0.6.1),
-    # outside the try below, which reports every error as "Feature function
-    # not found".
+    # outside the try below, which reports any error of the calculation as
+    # "Feature <name> failed" (utils.feature_error).
     for n, band in enumerate(freq_bands):
         spectral_features.check_band(band[0], band[1], Fs, "connectivity freq_bands[%d]" % n)
     # A direct call with the reference filter: x holds the whole recordings,
@@ -1032,14 +1045,15 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
 
     # With the reference missing-data rule each shortcut below (fewer than 2
     # channels, no labels, no pair, no pair without missing samples) first
-    # checks the bands and window name as on a complete pair
-    # (utils.check_feature_settings). Nothing is computed and no random
-    # number drawn. With 'original', as before.
+    # checks the settings that would fail on a complete pair
+    # (utils.check_feature_settings: the bands, window, method, coherence
+    # threshold, ...). Nothing is computed and no random number drawn. With
+    # 'original', as before.
     reference_rule = NEURAL_parameters.missing_data_rule(params) == "reference"
 
     def check_settings():
         if reference_rule:
-            utils.check_feature_settings(feat_name, params, Fs)
+            utils.check_feature_settings(feat_name, params, Fs, x.shape[1])
 
     if N_channels < 2:
         check_settings()
@@ -1137,7 +1151,7 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
                 freq_bands,
                 feat_name,
             )
-    except:
-        raise ValueError("Feature function not found: %s" % feat_name)
+    except Exception as error:
+        raise utils.feature_error(feat_name, error) from error
 
     return featx

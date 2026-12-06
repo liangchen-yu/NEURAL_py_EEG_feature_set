@@ -258,8 +258,10 @@ def range_windows(params, Fs):
 
 def check_reference_settings(params, feat_set, Fs):
     """With params['MISSING_DATA_RULE'] = 'reference': raise ValueError naming
-    the setting if a band or window name of a requested feature cannot be used
-    (utils.check_feature_settings, on the settings its feature function gets).
+    the setting if a band, window name or other setting of a requested feature
+    cannot be used (utils.check_feature_settings, which includes
+    utils.check_calculation_settings, on the settings its feature function
+    gets).
     generate_all_features calls it once, before any epoch is cut, as
     neural_eeg_features 0.6.1 checks its settings once (its config dataclasses
     and extraction._validate_recording_settings), never per epoch: an epoch
@@ -268,7 +270,30 @@ def check_reference_settings(params, feat_set, Fs):
     for feat_name in dict.fromkeys(feat_set):
         group = feat_name.split("_")[0]
         if group in ("spectral", "connectivity", "amplitude", "FD", "rEEG"):
-            utils.check_feature_settings(feat_name, NEURAL_parameters.group_settings(params, group), Fs)
+            utils.check_feature_settings(feat_name, NEURAL_parameters.group_settings(params, group), Fs,
+                                         epoch_samples(params, Fs))
+
+
+def check_original_rule_settings(params, feat_set, Fs):
+    """With params['MISSING_DATA_RULE'] = 'original': raise ValueError naming
+    the setting if a method, Higuchi's 'qmax', the coherence threshold,
+    'FILTER_REPLACE_ARTEFACTS', the band layout of the original amplitude
+    filter or, with the original hop rule, a window of a requested feature
+    cannot be used (utils.check_calculation_settings, which
+    check_reference_settings includes). generate_all_features calls it once,
+    before any epoch is cut. The bands and window names are checked as before
+    with this rule, where the calculation uses them."""
+    for feat_name in dict.fromkeys(feat_set):
+        group = feat_name.split("_")[0]
+        if group in ("spectral", "connectivity", "amplitude", "FD", "rEEG"):
+            utils.check_calculation_settings(feat_name, NEURAL_parameters.group_settings(params, group), Fs,
+                                             epoch_samples(params, Fs))
+
+
+def epoch_samples(params, Fs):
+    """The samples of an ordinary epoch, floor(EPOCH_LENGTH * Fs), as
+    utils.gen_epoch_window computes it with either hop rule."""
+    return int(np.floor(NEURAL_parameters.plain_number(params["EPOCH_LENGTH"]) * NEURAL_parameters.plain_number(Fs)))
 
 
 def check_reeg_window_settings(params, Fs=None):
@@ -277,15 +302,17 @@ def check_reeg_window_settings(params, Fs=None):
     usable numbers, and ['overlap'] (of the 2 s range windows) is usable, with
     the limits of neural_eeg_features 0.6.1 (config._window, for
     summary_seconds, summary_overlap_percent and overlap_percent): a finite
-    length above 0 s and an overlap from 0 to 99 %. Given Fs, and unless the
-    hop rule is the original one, also that the range windows ('L_window')
-    span at least two samples (NEURAL_parameters.check_windows). reeg_windows
-    calls it before any window arithmetic, so only requests with an rEEG
-    feature are checked."""
+    length above 0 s and an overlap from 0 to 99 %. Given Fs, also that the
+    range windows ('L_window') span at least two samples
+    (NEURAL_parameters.check_windows), or with the original hop rule that they
+    can be used (utils.check_original_hop_windows: before step d a hop of 0
+    failed here with ZeroDivisionError). reeg_windows calls it before any
+    window arithmetic, so only requests with an rEEG feature are checked."""
     reeg = params["rEEG"]
     NEURAL_parameters.check_window_overlap(reeg["overlap"], "params['rEEG']['overlap']")
     if Fs is not None:
         NEURAL_parameters.check_windows(NEURAL_parameters.group_settings(params, "rEEG"), "rEEG", Fs)
+        utils.check_original_hop_windows("rEEG", NEURAL_parameters.group_settings(params, "rEEG"), Fs)
     length, overlap = reeg["EPOCH_LENGTH"], reeg["EPOCH_OVERLAP"]
     if length is None and overlap is None:
         return
@@ -706,10 +733,15 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
             for label in ch_labels:
                 utils.check_finite_samples(eeg_data[label], label)
             filters = RecordingFilters(eeg_data, Fs)
-    # With the reference missing-data rule the bands and window names of the
-    # requested features are checked here, once, before any epoch is cut.
+    # The settings of the requested features are checked here, once, before
+    # any epoch is cut: with the reference missing-data rule their bands and
+    # window names too; with either rule the methods, Higuchi's qmax, the
+    # coherence threshold, FILTER_REPLACE_ARTEFACTS and, with the original
+    # hop rule, the windows (utils.check_calculation_settings).
     if missing_rule == "reference":
         check_reference_settings(params, feat_set, Fs)
+    else:
+        check_original_rule_settings(params, feat_set, Fs)
     # rEEG's own windows and the rows they go in (None: rEEG on the ordinary epochs)
     reeg_own_windows = reeg_windows(len(eeg_data), Fs, params) if reeg_requested else None
     if reeg_own_windows is not None:

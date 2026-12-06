@@ -202,11 +202,19 @@ samples always). The six spectral features and FD are NaN for an epoch with any 
 connectivity leaves out each pair with a missing sample in the epoch, with no threshold (NaN if no
 pair is left); rEEG has no threshold and summarizes the finite ranges; every median uses only the
 finite values; channels without any sample are kept, with NaN values, and an epoch, rEEG window or
-channel without any finite sample is NaN before anything is filtered. A group's settings passed to
-a feature function without the key use `'reference'`. The settings a feature uses are checked once,
-before any epoch is cut, and before a feature function returns NaN for missing samples, so a
-setting that fails on a complete recording fails on one with missing samples too. `'original'`
-keeps the original NEURAL's rule: an epoch (or rEEG window) is used if less than
+channel without any finite sample is NaN before anything is filtered. A group's settings passed to a
+feature function without the key use `'reference'`. The settings a feature uses are checked once,
+before any epoch is cut, and before a feature function returns NaN for missing samples, so a setting
+that fails is rejected whatever the data. With either rule `generate_all_features` rejects, before
+any epoch, the settings with which the calculation raises on a recording that exercises them, a
+valid hemisphere pair and non-flat signal (a spectrum or FD method it does not know, Higuchi's
+`qmax`, the coherence threshold and its `alpha`, `FILTER_REPLACE_ARTEFACTS` and a flat amplitude
+band with the original filter, windows with `HOP_RULE = 'original'`), also on a recording that never
+reaches that calculation (no pair, flat channels), with a `ValueError` naming the setting and the
+values it accepts, and the surrogate coherence threshold (`coherence_zero_level = 'surr'`) whatever
+the recording, as it never produced a value; an error inside a feature's calculation reads
+`Feature <name> failed: <error type>: <message>` (before: `Feature function not found: <name>`).
+`'original'` keeps the original NEURAL's rule: an epoch (or rEEG window) is used if less than
 `EPOCH_IGNORE_PRC_NANS` percent (50 in the original) of its samples are missing, by every
 feature, connectivity with all its channels together; the features leave the missing samples out;
 the tables `feats_median_ch` and `feats_median_all` take numpy's median, so a channel or epoch
@@ -222,7 +230,8 @@ amplitude features; rEEG is unchanged. Channels that preprocessing removed (all 
 as NaN rows. `EPOCH_IGNORE_PRC_NANS` no longer affects connectivity or rEEG.
 With `'original'` the original rule's failures stay, also with the new windows: missing samples are
 removed from each channel separately, so the two channels of a pair can have different numbers of
-4 s windows, and then `connectivity_coh_mean` fails (`Feature function not found`); at 64 Hz one
+4 s windows, and then `connectivity_coh_mean` fails (`ValueError`: operands could not be
+broadcast together); at 64 Hz one
 missing sample in one channel of a pair is enough (12 windows and 13). A gap that fills an epoch in
 one channel also makes BSI and correlation fail (with three or more channels; with two, such an
 epoch is skipped), and so do staggered gaps that leave a pair no shared samples (correlation, in
@@ -236,9 +245,11 @@ windows too they took 4.7 times as long for 300 s (4.4 times without the connect
 windows, in the same runs) and 4.1 times for 60 min (3.8). With all the defaults (the whole-recording
 filter of step 4 too, which is faster than the per-epoch one) they took 2.8 times as long for 300 s and
 2.6 times for 60 min (4.7 and 4.4 times with the per-epoch filter, in the same runs); with the
-missing-data rules of step 5 they take 2.7 and 2.6 times, unchanged on recordings without gaps. `connectivity_corr`
+missing-data rules of step 5 they took 2.7 and 2.6 times, unchanged on recordings without gaps, and
+after step d 2.7 and 2.5 times: about 2.5 to 2.9 times the original settings, depending on recording
+length and machine. `connectivity_corr`
 then needs more memory: a peak of 434 MB for 60 min of 8 channels (88 MB with the per-epoch filter).
-The paired timings are in sections 8, 9, 11, 12 and 13 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
+The paired timings are in sections 8, 9, 11, 12, 13 and 15 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
 These lines restore the original values of the
 settings that steps 3 to 5 changed:
@@ -285,10 +296,10 @@ in more detail:
 | FD                         | fractal dimension                                                             | yes |
 | amplitude\_skew            | time-domain signal: skewness (absolute value, bias-corrected)                 | yes |
 | amplitude\_kurtosis        | time-domain signal: kurtosis (Pearson, bias-corrected)                        | yes |
-| amplitude\_env\_mean       | envelope: mean value                                                          | yes |
-| amplitude\_env\_SD         | envelope: standard deviation (SD)                                             | yes |
+| amplitude\_env\_mean       | squared Hilbert envelope: mean value                                          | yes |
+| amplitude\_env\_SD         | squared Hilbert envelope: standard deviation (SD)                             | yes |
 | connectivity\_BSI          | brain symmetry index (see Van Putten 2007)                                    | yes |
-| connectivity\_corr         | correlation (Pearson) between envelopes of hemisphere-paired channels         | yes |
+| connectivity\_corr         | correlation (Pearson) of squared Hilbert envelopes of hemisphere pairs        | yes |
 | connectivity\_coh\_mean    | coherence: mean value                                                         | yes |
 | rEEG\_median               | range EEG: median                                                             | yes |
 | rEEG\_lower\_margin        | range EEG: lower margin (5th percentile)                                      | yes |

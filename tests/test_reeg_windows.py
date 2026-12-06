@@ -18,7 +18,8 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from NEURAL_py_EEG import IBI_features, NEURAL_parameters, generate_all_features, rEEG, spectral_features, utils
+from NEURAL_py_EEG import (IBI_features, NEURAL_parameters, generate_all_features, preprocessing_EEG, rEEG,
+                          spectral_features, utils)
 
 # (rate, samples, windows, step in samples, range windows per window): 0
 # windows means the reference raises "Recording is shorter than one rEEG
@@ -370,3 +371,44 @@ def test_log_linear_scaling_is_the_reference_package_s(name):
     np.testing.assert_array_equal(on, formula)
     changed = ~((on == off) | (np.isnan(on) & np.isnan(off)))
     assert np.array_equal(changed, off > 50)  # exactly the ranges above 50 change
+
+
+@pytest.mark.parametrize("hop_rule", ["reference", "original"])
+def test_hamming_end_weights(hop_rule):
+    """The end weights of a 'hamm' range window (0.08, symmetric): halved for
+    an odd number of samples with the reference hop rule, as
+    neural_eeg_features 0.6.1 (reeg.range_trace; its range traces of these
+    four equal NEURAL's since step d); with 'original' for 2 and 3 samples only
+    (L // 2 == 1), as before step d, when the reference rule did the same. A
+    single sample of 100 at the first, then at the last sample of the first
+    window, in 20 s: the first range is 100 times that end's weight."""
+    for rate, size in ((1.0, 2), (1.5, 3), (63.5, 127), (64, 128)):
+        halved = size % 2 == 1 if hop_rule == "reference" else size // 2 == 1
+        assert utils.gen_epoch_window(0, 2, "hamm", rate, hop_rule=hop_rule, hop_of="range")[1] == size
+        for end in (0, size - 1):
+            x = np.zeros(int(20 * rate))
+            x[end] = 100.0
+            trace = rEEG.gen_rEEG(x, 0, 2, "hamm", rate, False, hop_rule)
+            assert trace[0] == pytest.approx(100 * 0.08 * (0.5 if halved else 1), rel=1e-12), (size, end)
+
+
+def test_ordinary_hamming_epochs_keep_their_end_weights():
+    """The odd-size halving of test_hamming_end_weights is for rEEG range
+    windows only, as in neural_eeg_features 0.6.1 (reeg.range_trace): an
+    ordinary 'hamm' epoch keeps the weights it had before step d with either
+    hop rule, its end weights (0.08) halved only for 2 and 3 samples
+    (L // 2 == 1). A review's call: 5 samples, both ends 100, so both ends
+    give 100 * 0.08 = 8 (not 4), from overlap_epochs of generate_all_features
+    and of preprocessing_EEG; and gen_epoch_window's ordinary windows of 2, 3,
+    5, 127 and 128 samples."""
+    x = np.array([100., 0., 0., 0., 100.])
+    expected = np.array([[8., 0., 0., 0., 8.]])
+    np.testing.assert_allclose(preprocessing_EEG.overlap_epochs(x, 64, 5 / 64, 0, "hamm")[0], expected, rtol=1e-12)
+    for hop_rule in ("reference", "original"):
+        np.testing.assert_allclose(generate_all_features.overlap_epochs(x, 64, 5 / 64, 0, "hamm", hop_rule=hop_rule),
+                                   expected, rtol=1e-12, err_msg=hop_rule)
+        for size in (2, 3, 5, 127, 128):
+            window = utils.gen_epoch_window(0, size, "hamm", 1, hop_rule=hop_rule)[2]
+            ends = 0.08 * (0.5 if size // 2 == 1 else 1)
+            assert window[0] == pytest.approx(ends, rel=1e-12) and window[-1] == pytest.approx(ends, rel=1e-12), (
+                hop_rule, size)

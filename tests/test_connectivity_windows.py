@@ -330,7 +330,7 @@ def test_bartlett_fallback_keeps_the_callers_settings(entry_point, method):
 @pytest.mark.parametrize("entry_point", ["main_connectivity", "connectivity_coh"])
 @pytest.mark.parametrize("method", ["periodogram", "robust-PSD"])
 def test_welch_fallback_keeps_the_callers_settings_on_error(entry_point, method):
-    settings = group(method=method, coherence_zero_level="")
+    settings = group(method=method, coherence_zero_level="nope")  # fails after the switch to the Welch PSD
     original = copy.deepcopy(settings)
     with pytest.warns(DeprecationWarning, match="Forcing PSD method.*Welch PSD"), pytest.raises(ValueError):
         call_coherence(entry_point, settings)

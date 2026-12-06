@@ -23,12 +23,10 @@ def fd_higuchi(x, kmax="Nope"):
     return _higuchi_slope(k_all, mean_curve_lengths)
 
 
-def _higuchi_curve_lengths(x, kmax="Nope"):
-    """The scales k and the mean curve length at each, of fd_higuchi."""
-    sample_count = len(x)
-    if kmax == "Nope":
-        kmax = int(np.floor(len(x) / 10))
-
+def higuchi_scales(kmax):
+    """The scales k of fd_higuchi for its kmax, as floats: 1, 2, 3, 4, then
+    floor(2 ** ((step + 5) / 4)) (5, 6, 8, 9, 11, ...), each at most kmax.
+    utils.check_calculation_settings uses it to check params['FD']['qmax']."""
     # what value of k to compute
     # Past k = 4 the scales grow roughly geometrically (5, 6, 8, 9, 11, ...),
     # so they spread evenly on the log-log plot below.
@@ -45,6 +43,16 @@ def _higuchi_curve_lengths(x, kmax="Nope"):
         if candidate_k <= kmax:
             k_all = np.append(k_all, candidate_k)
         k_step = k_step + 1
+    return k_all
+
+
+def _higuchi_curve_lengths(x, kmax="Nope"):
+    """The scales k and the mean curve length at each, of fd_higuchi."""
+    sample_count = len(x)
+    if kmax == "Nope":
+        kmax = int(np.floor(len(x) / 10))
+
+    k_all = higuchi_scales(kmax)
 
     """
     ---------------------------------------------------------------------
@@ -279,19 +287,19 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
         if filtered is None:
             filtered = utils.bandpass_bands(x, fs, bands, "FD freq_bands", "x")
         if any_gap:
-            utils.check_feature_settings(feat_name, params, fs)
+            utils.check_feature_settings(feat_name, params, fs, len(x))
             return np.full(len(bands), np.nan)
         band_features = np.empty(len(bands))
         for band_index in range(len(bands)):
             band_samples = np.array(filtered[band_index], dtype=float)
             try:
                 band_features[band_index] = _band_fd(feat_name, band_samples, params)
-            except:
-                raise ValueError("Feature function not found: %s" % feat_name)
+            except Exception as error:
+                raise utils.feature_error(feat_name, error) from error
         return band_features
 
     if any_gap:
-        utils.check_feature_settings(feat_name, params, fs)
+        utils.check_feature_settings(feat_name, params, fs, len(x))
         return np.full(band_count, np.nan)
     band_features = np.empty(band_count)
     for band_index in range(band_count):
@@ -314,7 +322,7 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
         try:
             # Only Higuchi takes kmax; Katz gets x alone (MATLAB line 71).
             band_features[band_index] = _band_fd(feat_name, band_samples, params)
-        except:
-            raise ValueError("Feature function not found: %s" % feat_name)
+        except Exception as error:
+            raise utils.feature_error(feat_name, error) from error
 
     return band_features

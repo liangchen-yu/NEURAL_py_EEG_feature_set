@@ -471,7 +471,7 @@ def test_amplitude_without_any_sample(feature):
     np.testing.assert_array_equal(value, [NAN] * 4)
     original = NEURAL_parameters.group_settings(settings("original"), "amplitude")
     if feature in ("amplitude_env_mean", "amplitude_env_SD"):
-        with pytest.raises(ValueError, match="^Feature function not found: " + feature) as raised:
+        with pytest.raises(ValueError, match="^Feature %s failed: " % feature) as raised:
             amplitude_features.main_amplitude(x.copy(), FS, feature, original)
         kind, text, functions = cause_of(raised.value)
         assert kind is ValueError and text == "N must be positive." and "hilbert" in functions
@@ -555,7 +555,7 @@ def test_the_original_rule_fails_on_the_gaps_input(feature, kind, text, function
     every channel, also of C4_Cz in an epoch without data; coherence takes a
     gap out of one channel of a pair only, so the two have different numbers
     of windows. Correlation has values."""
-    with pytest.raises(ValueError, match="^Feature function not found: " + feature) as raised:
+    with pytest.raises(ValueError, match="^Feature %s failed: " % feature) as raised:
         run(gaps_input(), CHANNELS, [feature], settings("original"))
     cause, message, functions = cause_of(raised.value)
     assert cause is kind and message == text and function in functions
@@ -783,7 +783,7 @@ def test_every_combination_of_the_rules(hop, filt, missing):
         out = run(staggered_gaps(), CHANNELS[:4], ["connectivity_coh_mean"], params)
         assert np.isfinite(out[2]["connectivity_coh_mean"]).all()
         return
-    with pytest.raises(ValueError, match="^Feature function not found: connectivity_coh_mean") as raised:
+    with pytest.raises(ValueError, match="^Feature connectivity_coh_mean failed: ") as raised:
         run(staggered_gaps(), CHANNELS[:4], ["connectivity_coh_mean"], params)
     cause, message, functions = cause_of(raised.value)
     assert cause is ValueError and message.startswith("operands could not be broadcast together with shapes")
@@ -1134,9 +1134,10 @@ def test_filtered_samples_given_are_not_checked_again(band):
 
 
 def test_the_original_rule_does_not_check_up_front(monkeypatch):
-    """With the original rule, as before: nothing is checked before the
-    epochs (an unusable band of the original filter raises when an epoch is
-    filtered)."""
+    """With the original rule, as before: only the settings of
+    check_original_rule_settings (the parity matrix below) are checked before
+    the epochs, not the bands (an unusable band of the original filter raises
+    when an epoch is filtered)."""
     called = []
     monkeypatch.setattr(generate_all_features, "check_reference_settings", lambda *a: called.append(a))
     with pytest.raises(ValueError, match="^Digital filter critical frequencies must be 0 < Wn < 1$"):
@@ -1146,10 +1147,18 @@ def test_the_original_rule_does_not_check_up_front(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Parity: a setting is rejected up front exactly when the calculation on a
-# complete recording rejects it, except the settings left to step d1, which
-# are never rejected up front. Every settings key that a feature's
-# calculation reads is here (PARITY_KEYS), with usable and unusable values.
+# Parity: a setting is rejected up front exactly when the calculation raises
+# on a recording that exercises it (complete_recording: a valid hemisphere
+# pair, non-flat signal), with the settings checks of 5a and step d bypassed
+# (settings_checks_bypassed); the one deliberate exception is
+# PARITY_EXCEPTIONS. On a recording that never reaches the calculation a
+# setting is rejected all the same (test_rejected_regardless_of_the_data).
+# Every settings key that a feature's calculation reads is here (PARITY_KEYS),
+# with usable and unusable values. The keys of
+# utils.check_calculation_settings (CALCULATION_KEYS, left to step d1 until
+# step d) are checked with either missing-data rule; the others with the
+# reference rule (with 'original' they are not checked up front, as before).
+# No key is left out.
 # ---------------------------------------------------------------------------
 PARITY_FEATURES = {"spectral": SPECTRAL, "FD": ["FD"], "amplitude": ["amplitude_env_mean"], "rEEG": ["rEEG_median"],
                    "connectivity": CONNECTIVITY}
@@ -1161,8 +1170,7 @@ REEG_WINDOWS = ["nope", "HAMM", 7, None, "hann"]
 # rEEG on its own 128 s windows (the default) or on the ordinary epochs
 REEG_EPOCHS = {"own windows": {}, "ordinary epochs": {"EPOCH_LENGTH": None, "EPOCH_OVERLAP": None}}
 # The keys of params[group] and of params that each group's calculation reads
-# (its feature function and generate_all_features), each varied here; d1: the
-# keys left to step d1 (never rejected by check_reference_settings).
+# (its feature function and generate_all_features), each varied here.
 TOP_KEYS = ["EPOCH_LENGTH", "EPOCH_OVERLAP", "EPOCH_IGNORE_PRC_NANS", "HOP_RULE", "FILTER_RULE", "MISSING_DATA_RULE"]
 PARITY_KEYS = {
     "spectral": ["method", "L_window", "window_type", "overlap", "n_fft", "freq_bands", "total_freq_bands", "SEF"],
@@ -1172,35 +1180,62 @@ PARITY_KEYS = {
              "EPOCH_LENGTH", "EPOCH_OVERLAP"],
     "connectivity": ["FILTER_REPLACE_ARTEFACTS", "method", "freq_bands", "L_window", "overlap", "window_type",
                      "n_fft", "coherence_zero_level", "coherence_zero_alpha", "coherence_surr_iter"]}
+# The keys checked with either missing-data rule (utils.check_calculation_settings;
+# the step-d1 list): the methods, Higuchi's qmax, the coherence threshold, the
+# original filter's fill and amplitude band layout, the windows with the
+# original hop rule. Each is varied with both rules.
+CALCULATION_KEYS = {("spectral", "method"), ("FD", "method"), ("connectivity", "method"), ("FD", "qmax"),
+                    ("connectivity", "coherence_zero_level"), ("connectivity", "coherence_surr_iter"),
+                    ("connectivity", "coherence_zero_alpha"), ("amplitude", "freq_bands")} | {
+    (group, "FILTER_REPLACE_ARTEFACTS") for group in ("FD", "amplitude", "rEEG", "connectivity")} | {
+    (group, key) for group in ("spectral", "connectivity", "rEEG") for key in ("L_window", "overlap")}
 ORIGINAL_HOP = {"HOP_RULE": "original"}
+REFERENCE = ("reference",)  # the missing-data rules a case runs with: the reference rule only, or BOTH
+# Hz: between two bins of the coherence's 4096-point FFT at 64 Hz (0.5 and
+# 0.515625 Hz), and a band the original filter can design
+NO_BIN = [0.501, 0.51]
+# The one deliberate exception to the parity rule, (feature, key, value):
+# coherence_zero_level 'surr' is rejected up front whatever the bands (and
+# with or without a pair: the check does not read the channels), also where
+# the calculation returns NaN because it computes no surrogate threshold (no
+# band with an FFT bin, no pair). The surrogate threshold never produced a
+# value: an IndexError wherever it was computed (tests/test_params.py), NaN
+# elsewhere. test_surrogates_are_rejected_where_the_calculation_gives_nan.
+PARITY_EXCEPTIONS = [("connectivity_coh_mean", "coherence_zero_level", "surr")]
+
+
+def parity_exception(feature, changes):
+    return any(feature == name and isinstance(changes.get(key), str) and changes.get(key) == value
+               for name, key, value in PARITY_EXCEPTIONS)
 
 
 def parity_settings():
-    """[(label, group, changes of params[group], changes of params, d1)];
-    d1: True, False, or the filter rules with which the setting is left to
-    step d1."""
+    """[(label, group, changes of params[group], changes of params, the
+    missing-data rules to run it with)]."""
     cases = []
     for group in PARITY_FEATURES:
         flat = group in ("FD", "rEEG")
         for band in PARITY_BANDS:
-            cases.append(("bands %s" % band, group, {"freq_bands": band if flat else [band]}, {}, False))
-        cases += [("HOP_RULE", group, {}, {"HOP_RULE": "sos"}, False),
-                  ("HOP_RULE original", group, {}, ORIGINAL_HOP, False),
-                  ("FILTER_RULE", group, {}, {"FILTER_RULE": "sos"}, False),
-                  ("MISSING_DATA_RULE", group, {}, {"MISSING_DATA_RULE": "sos"}, False)]
-        cases += [("%s %r" % (key, value), group, {}, {key: value}, False)
+            cases.append(("bands %s" % band, group, {"freq_bands": band if flat else [band]}, {}, REFERENCE))
+        cases += [("HOP_RULE", group, {}, {"HOP_RULE": "sos"}, REFERENCE),
+                  ("HOP_RULE original", group, {}, ORIGINAL_HOP, BOTH),
+                  ("FILTER_RULE", group, {}, {"FILTER_RULE": "sos"}, REFERENCE),
+                  ("MISSING_DATA_RULE", group, {}, {"MISSING_DATA_RULE": "sos"}, REFERENCE)]
+        cases += [("%s %r" % (key, value), group, {}, {key: value}, REFERENCE)
                   for key, values in (("EPOCH_LENGTH", [0.01, 8, 1000]), ("EPOCH_OVERLAP", [150, 0, 99]),
                                       ("EPOCH_IGNORE_PRC_NANS", [150, "x", 0, 100]))
                   for value in values]
-        if group != "spectral":  # the groups with the setting
-            cases.append(("FILTER_REPLACE_ARTEFACTS None", group, {"FILTER_REPLACE_ARTEFACTS": None}, {}, True))
+        if group != "spectral":  # the groups with the setting: any string, not None, with the original filter
+            cases += [("FILTER_REPLACE_ARTEFACTS %r" % (value,), group, {"FILTER_REPLACE_ARTEFACTS": value}, {}, BOTH)
+                      for value in (None, "nope")]
+        if group in ("amplitude", "FD", "rEEG"):  # no band to filter: any fill
+            cases.append(("FILTER_REPLACE_ARTEFACTS None, no band", group,
+                          {"FILTER_REPLACE_ARTEFACTS": None, "freq_bands": []}, {}, BOTH))
     for band in ([1, 40], [0, 20], [20, 10]):
-        cases.append(("total band %s" % band, "spectral", {"total_freq_bands": band}, {}, False))
+        cases.append(("total band %s" % band, "spectral", {"total_freq_bands": band}, {}, REFERENCE))
     for value in ("x", None, 2):
-        cases.append(("SEF %r" % (value,), "spectral", {"SEF": value}, {}, False))
+        cases.append(("SEF %r" % (value,), "spectral", {"SEF": value}, {}, REFERENCE))
     for group in ("spectral", "connectivity"):
-        # 'analytic' is the only zero level the coherence calculation completes
-        # with ('surr' and '' fail on every recording: step d1)
         levels = ["analytic"] if group == "connectivity" else [None]
         for method in METHODS:
             for window in WINDOWS:
@@ -1208,54 +1243,87 @@ def parity_settings():
                     changes = {"method": method, "window_type": window}
                     if level is not None:
                         changes.update(coherence_zero_level=level)
-                    cases.append(("%s %s %s" % (method, window, level or ""), group, changes, {}, False))
-        cases += [("L_window 0.01", group, {"L_window": 0.01}, {}, False),
-                  ("overlap 150", group, {"overlap": 150}, {}, False),
-                  ("n_fft 1", group, {"n_fft": 1}, {}, False),
-                  ("method nope", group, {"method": "nope"}, {}, True),
-                  # with the original hop rule nothing checks the windows (step d1)
-                  ("L_window 0.01, original hop", group, {"L_window": 0.01}, ORIGINAL_HOP, True),
-                  ("L_window one sample, original hop", group, {"L_window": 1 / FS}, ORIGINAL_HOP, True)]
-    # coherence_zero_alpha: a number not below 0 is checked like any setting; a
-    # negative one (it fails or not, with the number of windows) and, in a
-    # direct call, a non-number are left to step d1 (generate_all_features
-    # rejects a non-number with either rule)
-    for value, d1 in ((0, False), (2, False), (np.nan, False), ("x", True), (None, True), (-1, True)):
-        cases.append(("coherence_zero_alpha %r" % (value,), "connectivity", {"coherence_zero_alpha": value}, {}, d1))
-    cases.append(("coherence_zero_alpha -1, two 8 s Bartlett windows", "connectivity",
-                  {"coherence_zero_alpha": -1, "L_window": 8, "method": "bartlett-PSD"}, {}, True))
+                    cases.append(("%s %s %s" % (method, window, level or ""), group, changes, {}, REFERENCE))
+        cases += [("L_window 0.01", group, {"L_window": 0.01}, {}, REFERENCE),
+                  ("overlap 150", group, {"overlap": 150}, {}, REFERENCE),
+                  ("n_fft 1", group, {"n_fft": 1}, {}, REFERENCE)]
+        cases += [("method %r" % method, group, {"method": method}, {}, BOTH) for method in ("nope", "psd")]
+        # with the original hop rule: windows of 0, 1, 2, -64 and 2048 samples;
+        # an overlap of 100 % and 150 %; no window and an FFT of 4096 points
+        cases += [("L_window %r, original hop" % (value,), group, {"L_window": value}, ORIGINAL_HOP, BOTH)
+                  for value in (0.01, 1 / FS, 2 / FS, -1, 32)]
+        cases += [("overlap %r, original hop" % (value,), group, {"overlap": value}, ORIGINAL_HOP, BOTH)
+                  for value in (100, 150)]
+        cases.append(("L_window 0, Bartlett, original hop", group, {"L_window": 0, "method": "bartlett-PSD"},
+                      ORIGINAL_HOP, BOTH))
+    # coherence_zero_alpha: whether a negative one fails depends on the number
+    # of windows (13 by default, 2 with 8 s Bartlett windows) and the hop rule;
+    # generate_all_features rejects a non-number with either rule (the
+    # structure check), a direct call in the calculation
+    # (an array of two values breaks the threshold's comparison on a pair:
+    # test_coherence_alpha_must_be_a_single_real_number)
+    for value in (0, 2, np.nan, "x", None, -1, np.array([0.05, 0.05])):
+        cases.append(("coherence_zero_alpha %r" % (value,), "connectivity", {"coherence_zero_alpha": value}, {}, BOTH))
+    cases += [("coherence_zero_alpha -1, two 8 s Bartlett windows", "connectivity",
+               {"coherence_zero_alpha": -1, "L_window": 8, "method": "bartlett-PSD"}, {}, BOTH),
+              ("coherence_zero_alpha -1, original hop", "connectivity", {"coherence_zero_alpha": -1}, ORIGINAL_HOP,
+               BOTH)]
     for mode, epochs in REEG_EPOCHS.items():
-        cases += [("rEEG window %r, %s" % (window, mode), "rEEG", dict(epochs, window_type=window), {}, False)
+        cases += [("rEEG window %r, %s" % (window, mode), "rEEG", dict(epochs, window_type=window), {}, REFERENCE)
                   for window in REEG_WINDOWS]
-        cases += [("rEEG L_window %r, %s" % (value, mode), "rEEG", dict(epochs, L_window=value), {}, False)
+        cases += [("rEEG L_window %r, %s" % (value, mode), "rEEG", dict(epochs, L_window=value), {}, REFERENCE)
                   for value in (0.01, 1, 200)]
-        cases += [("rEEG overlap %r, %s" % (value, mode), "rEEG", dict(epochs, overlap=value), {}, False)
+        cases += [("rEEG overlap %r, %s" % (value, mode), "rEEG", dict(epochs, overlap=value), {}, BOTH)
                   for value in (150, 50)]
         cases += [("rEEG log scale %r, %s" % (value, mode), "rEEG", dict(epochs, APPLY_LOG_LINEAR_SCALE=value), {},
-                   False) for value in (1, "x", np.array([1, 2]))]
+                   REFERENCE) for value in (1, "x", np.array([1, 2]))]
         cases += [("rEEG window %r, original hop, %s" % (window, mode), "rEEG", dict(epochs, window_type=window),
-                   ORIGINAL_HOP, False) for window in ("nope", "hamm")]
-        cases.append(("rEEG L_window 0.01, original hop, %s" % mode, "rEEG", dict(epochs, L_window=0.01),
-                      ORIGINAL_HOP, True))
+                   ORIGINAL_HOP, REFERENCE) for window in ("nope", "hamm")]
+        # with the original hop rule: a hop of 0 (one 'hamm' sample, no 'rect'
+        # sample), a negative window ('rect' fails, 'hamm' is empty), one sample
+        cases += [("rEEG %s L_window %r, original hop, %s" % (window, value, mode), "rEEG",
+                   dict(epochs, window_type=window, L_window=value), ORIGINAL_HOP, BOTH)
+                  for window, value in (("rect", 0.01), ("hamm", 1 / FS), ("rect", 1 / FS), ("rect", -1), ("hamm", -1))]
     for length, overlap in ((64, 0), (64, 99), (None, 50), (0.01, 50), (1000, 50), (64, 150)):
         cases.append(("rEEG epochs %r s, %r %%" % (length, overlap), "rEEG",
-                      {"EPOCH_LENGTH": length, "EPOCH_OVERLAP": overlap}, {}, False))
-    cases += [("method nope", "FD", {"method": "nope"}, {}, True), ("qmax 0", "FD", {"qmax": 0}, {}, True),
-              ("zero level nope", "connectivity", {"coherence_zero_level": "nope"}, {}, True),
+                      {"EPOCH_LENGTH": length, "EPOCH_OVERLAP": overlap}, {}, REFERENCE))
+    # FD's method, any other than these fails; Higuchi's qmax: at least 2 and its
+    # largest scale (512 for 512 to 607) at most half the 16 s epoch (1024 samples)
+    cases += [("method %r" % (value,), "FD", {"method": value}, {}, BOTH) for value in ("nope", "KATZ", "katz", None)]
+    cases += [("qmax %r" % (value,), "FD", {"qmax": value}, {}, BOTH)
+              for value in (0, 1, 2, 6.5, 607, 608, np.inf, np.nan)]
+    # the epoch's own length (8 s, 512 samples), not the default's: qmax 607
+    # (largest scale 512) fails; alpha -1 with 4 s Bartlett windows (2 per
+    # epoch, 4 per 16 s epoch) gives a threshold
+    cases += [("qmax 607, 8 s epochs", "FD", {"qmax": 607}, {"EPOCH_LENGTH": 8}, BOTH),
+              ("coherence_zero_alpha -1, 4 s Bartlett windows, 8 s epochs", "connectivity",
+               {"coherence_zero_alpha": -1, "method": "bartlett-PSD"}, {"EPOCH_LENGTH": 8}, BOTH)]
+    # the coherence threshold: 'analytic' or '' (none); 'surr' fails wherever a
+    # surrogate threshold is computed, and is rejected also where none is (a
+    # band without an FFT bin: PARITY_EXCEPTIONS)
+    cases += [("zero level %r" % (level,), "connectivity", {"coherence_zero_level": level}, {}, BOTH)
+              for level in ("nope", "ANALYTIC", "")]
+    # a band with a bin of the 4096-point FFT (n_fft: 0.53125 Hz) and none of
+    # a 256-point one (the 4 s window's length): it has a bin, 'nope' fails
+    cases.append(("zero level 'nope', a bin of n_fft only", "connectivity",
+                  {"coherence_zero_level": "nope", "freq_bands": [[0.52, 0.54]]}, {}, BOTH))
+    cases += [("zero level '', periodogram", "connectivity", {"coherence_zero_level": "", "method": "periodogram"}, {},
+               BOTH),
               ("zero level surr", "connectivity", {"coherence_zero_level": "surr", "coherence_surr_iter": 2}, {},
-               True),
+               BOTH),
               ("surr_iter 0, zero level surr", "connectivity",
-               {"coherence_zero_level": "surr", "coherence_surr_iter": 0}, {}, True),
-              ("surr_iter x", "connectivity", {"coherence_surr_iter": "x"}, {}, False),
-              # the flat band is left to step d1 with the original filter only
-              ("flat band", "amplitude", {"freq_bands": [1, 20]}, {}, ("original",)),
-              ("flat band from 0 Hz", "amplitude", {"freq_bands": [0, 20]}, {}, ("original",))]
+               {"coherence_zero_level": "surr", "coherence_surr_iter": 0}, {}, BOTH),
+              ("zero level surr, no band bin", "connectivity",
+               {"coherence_zero_level": "surr", "coherence_surr_iter": 2, "freq_bands": [NO_BIN]}, {}, BOTH),
+              ("surr_iter x", "connectivity", {"coherence_surr_iter": "x"}, {}, BOTH),
+              # a flat band: one band for the band-pass filter, not for the original filter
+              ("flat band", "amplitude", {"freq_bands": [1, 20]}, {}, BOTH),
+              ("flat band from 0 Hz", "amplitude", {"freq_bands": [0, 20]}, {}, BOTH)]
     return cases
 
 
-PARITY_CASES = [(label, group, changes, top, d1 if isinstance(d1, bool) else filter_rule in d1, feature,
-                 filter_rule)
-                for label, group, changes, top, d1 in parity_settings()
+PARITY_CASES = [(label, group, changes, top, missing_rule, feature, filter_rule)
+                for label, group, changes, top, rules in parity_settings() for missing_rule in rules
                 for feature in PARITY_FEATURES[group] for filter_rule in BOTH]
 
 
@@ -1263,15 +1331,21 @@ def test_every_key_a_calculation_reads_is_in_the_parity_matrix():
     """Each key of params[group] (NEURAL_parameters()) and each top-level key
     that a group's calculation reads is varied in the parity matrix, by its
     path: params[group][key] and params[key] are different settings (rEEG's
-    'EPOCH_LENGTH' is not the top-level one)."""
+    'EPOCH_LENGTH' is not the top-level one). Each key of CALCULATION_KEYS
+    (the step-d1 list) is varied with both missing-data rules: none is left
+    out of the parity check."""
     defaults = NEURAL_parameters.NEURAL_parameters()
-    varied = set()
-    for label, group, changes, top, d1 in parity_settings():
-        varied |= {(group, key) for key in changes} | {(group, None, key) for key in top}
+    varied = {}  # path: the missing-data rules it is varied with
+    for label, group, changes, top, rules in parity_settings():
+        for path in {(group, key) for key in changes} | {(group, None, key) for key in top}:
+            varied.setdefault(path, set()).update(rules)
     for group, keys in PARITY_KEYS.items():
         assert set(keys) == set(defaults[group]), group
         paths = {(group, key) for key in keys} | {(group, None, key) for key in TOP_KEYS}
-        assert paths <= varied, sorted(paths - varied, key=str)
+        assert paths <= set(varied), sorted(paths - set(varied), key=str)
+    assert CALCULATION_KEYS <= {(path[0], path[-1]) for path in varied}
+    assert all(varied[path] == set(BOTH) for path in CALCULATION_KEYS), sorted(
+        (path, varied[path]) for path in CALCULATION_KEYS)
 
 
 class EpochCut(Exception):
@@ -1279,12 +1353,22 @@ class EpochCut(Exception):
 
 
 def complete_recording(group):
-    return clean(128 if group == "rEEG" else 16, 2)
+    """(samples x channels, labels): a recording that exercises every
+    setting of group, the clean input, two non-flat channels labelled as a
+    left/right hemisphere pair (the parity rule is defined on such
+    recordings; on one that never reaches a calculation, e.g. no pair or flat
+    channels, a setting is still rejected: test_rejected_regardless_of_the_data).
+    Checked here; each test calls it outside any 'except', so a recording
+    that fails the check fails the test."""
+    x, labels = clean(128 if group == "rEEG" else 16, 2), PAIR
+    assert np.ptp(x, axis=0).min() > 0, "a flat channel"
+    assert np.shape(connectivity_features.infer_channel_pairs(list(labels))) == (2, 1), "not one left/right pair"
+    return x, labels
 
 
-def rejected_up_front(group, feature, params, monkeypatch):
-    """True if generate_all_features raises on a complete recording before it
-    cuts any epoch."""
+def rejected_up_front(recording, feature, params, monkeypatch):
+    """True if generate_all_features raises on recording (samples, labels)
+    before it cuts any epoch."""
     def cut(*args, **kwargs):
         raise EpochCut()
 
@@ -1292,7 +1376,7 @@ def rejected_up_front(group, feature, params, monkeypatch):
         m.setattr(generate_all_features, "overlap_epochs", cut)
         m.setattr(generate_all_features, "reeg_window_samples", cut)
         try:
-            run(complete_recording(group), PAIR, [feature], params)
+            run(*recording, [feature], params)
         except EpochCut:
             return False
         except Exception:  # noqa: BLE001 (any error before an epoch)
@@ -1310,29 +1394,80 @@ def raises(call):
     return False
 
 
-def parity_params(changes, top, group, filter_rule):
-    params = with_changes("reference", group, changes, FILTER_RULE=filter_rule)
+def parity_params(changes, top, group, filter_rule, missing_rule="reference"):
+    params = with_changes(missing_rule, group, changes, FILTER_RULE=filter_rule)
     params.update(top)
     return params
 
 
-@pytest.mark.parametrize("label, group, changes, top, d1, feature, filter_rule", PARITY_CASES)
-def test_rejected_up_front_exactly_when_the_calculation_rejects(label, group, changes, top, d1, feature,
+# The settings checks of 5a and step d, which the parity tests bypass: the two
+# entry points of generate_all_features, and utils.check_feature_settings
+# (also called by the feature functions before a shortcut),
+# check_calculation_settings, check_original_hop_windows (also called by
+# generate_all_features.check_reeg_window_settings) and check_coherence_alpha
+# (also called by main_connectivity before computing), each replaced where it is
+# defined, so for every caller that looks it up there. Their helpers are
+# called by nothing else. The checks that were there before step 5 (the
+# structure check, the epoch, window and FFT-length limits of the reference
+# package, the band-pass filter's own band check) are not bypassed: here they
+# belong to the calculation, as in 5a.
+SETTINGS_CHECKS = [(generate_all_features, "check_reference_settings"),
+                   (generate_all_features, "check_original_rule_settings"), (utils, "check_feature_settings"),
+                   (utils, "check_calculation_settings"), (utils, "check_original_hop_windows"),
+                   (utils, "check_coherence_alpha")]
+CHECK_HELPERS = [(utils, name) for name in ("_window_type_used", "_check_original_filter_band", "_spectrum_method",
+                                             "_original_hop_window_problem", "_higuchi_problem",
+                                             "_coherence_threshold_problem", "_single_real_number")]
+# The code of each, taken at import (before any test replaces one), for the guard
+CHECK_CODE = {getattr(module, name).__code__: name for module, name in SETTINGS_CHECKS + CHECK_HELPERS}
+
+
+@contextlib.contextmanager
+def settings_checks_bypassed(monkeypatch):
+    """The settings checks of 5a and step d bypassed (SETTINGS_CHECKS: each
+    replaced by a function that does nothing), with a guard: AssertionError if
+    the code of any of them or of their helpers (CHECK_CODE) runs anyway
+    while bypassed, e.g. through another name for it. The guard watches only
+    these code objects (sys.monitoring), so it costs nothing elsewhere."""
+    events = sys.monitoring.events
+    tool = next((i for i in range(6) if sys.monitoring.get_tool(i) is None), None)
+    assert tool is not None, "no free sys.monitoring tool id for the guard"
+    ran = []
+    sys.monitoring.use_tool_id(tool, "settings checks bypassed")
+    try:
+        sys.monitoring.register_callback(tool, events.PY_START, lambda code, offset: ran.append(CHECK_CODE[code]))
+        for code in CHECK_CODE:
+            sys.monitoring.set_local_events(tool, code, events.PY_START)
+        with monkeypatch.context() as m:
+            for module, name in SETTINGS_CHECKS:
+                m.setattr(module, name, lambda *args, **kwargs: None)
+            yield
+    finally:
+        for code in CHECK_CODE:
+            sys.monitoring.set_local_events(tool, code, 0)
+        sys.monitoring.register_callback(tool, events.PY_START, None)
+        sys.monitoring.free_tool_id(tool)
+    assert not ran, "settings checks ran while bypassed: %s" % sorted(set(ran))
+
+
+@pytest.mark.parametrize("label, group, changes, top, missing_rule, feature, filter_rule", PARITY_CASES)
+def test_rejected_up_front_exactly_when_the_calculation_rejects(label, group, changes, top, missing_rule, feature,
                                                                filter_rule, monkeypatch):
-    """With the reference rule, on a complete recording: generate_all_features
-    raises before any epoch is cut exactly when, with
-    check_reference_settings bypassed, it raises at all. A setting left to
-    step d1 is never rejected by check_reference_settings: it is rejected
-    before any epoch only if the other entry checks (those of every rule)
-    reject it."""
-    params = parity_params(changes, top, group, filter_rule)
-    up_front = rejected_up_front(group, feature, params, monkeypatch)
-    with monkeypatch.context() as m:
-        m.setattr(generate_all_features, "check_reference_settings", lambda *a: None)
-        calculation = raises(lambda: run(complete_recording(group), PAIR, [feature], params))
-        other_checks = rejected_up_front(group, feature, params, m)
-    if d1:
-        assert up_front == other_checks
+    """The parity rule: a setting is rejected up front exactly when the
+    calculation raises on a recording that exercises it (complete_recording:
+    a valid hemisphere pair, non-flat signal). With the missing-data rule of
+    the case, generate_all_features raises before any epoch is cut exactly
+    when, with every settings check of 5a and step d bypassed
+    (settings_checks_bypassed, which fails if one runs anyway), it raises at
+    all. The one exception (PARITY_EXCEPTIONS) is rejected up front whatever
+    the calculation gives."""
+    params = parity_params(changes, top, group, filter_rule, missing_rule)
+    recording = complete_recording(group)
+    up_front = rejected_up_front(recording, feature, params, monkeypatch)
+    with settings_checks_bypassed(monkeypatch):
+        calculation = raises(lambda: run(*recording, [feature], params))
+    if parity_exception(feature, changes):
+        assert up_front
     else:
         assert up_front == calculation
 
@@ -1340,7 +1475,7 @@ def test_rejected_up_front_exactly_when_the_calculation_rejects(label, group, ch
 def shortcut_inputs(group):
     """{name: (x, labels)}: the samples that make the feature function of
     group return NaN without computing, with the reference rule."""
-    x = complete_recording(group)
+    x, labels = complete_recording(group)
     one = x[:, 0].copy()
     if group in ("spectral", "FD"):
         one[100] = np.nan
@@ -1349,8 +1484,8 @@ def shortcut_inputs(group):
         return {"no finite sample": (np.full(one.shape, np.nan), None)}
     gapped = x.T.copy()
     gapped[0, 100] = np.nan
-    return {"no pair left": (gapped, PAIR), "one channel": (x.T[:1].copy(), PAIR[:1]), "no labels": (x.T.copy(), None),
-            "no pair": (x.T.copy(), SAME_SIDE)}
+    return {"no pair left": (gapped, labels), "one channel": (x.T[:1].copy(), labels[:1]),
+            "no labels": (x.T.copy(), None), "no pair": (x.T.copy(), SAME_SIDE)}
 
 
 def direct(group, feature, x, labels, group_settings):
@@ -1362,17 +1497,27 @@ def direct(group, feature, x, labels, group_settings):
     return main(x.copy(), FS, feature, dict(group_settings))
 
 
-@pytest.mark.parametrize("label, group, changes, top, d1, feature, filter_rule",
-                         [case for case in PARITY_CASES if not case[4]])
-def test_a_direct_call_rejects_on_a_shortcut_exactly_as_on_complete_samples(label, group, changes, top, d1, feature,
-                                                                            filter_rule):
+@pytest.mark.parametrize("label, group, changes, top, missing_rule, feature, filter_rule",
+                         [case for case in PARITY_CASES if case[4] == "reference"])
+def test_a_direct_call_rejects_on_a_shortcut_exactly_as_on_complete_samples(label, group, changes, top, missing_rule,
+                                                                            feature, filter_rule, monkeypatch):
+    """With the reference rule, a feature function called directly raises
+    on each shortcut input (missing samples, no pair) exactly when the
+    calculation raises on complete samples that exercise the setting
+    (complete_recording) with every settings check of 5a and step d bypassed
+    (settings_checks_bypassed). The one exception
+    (PARITY_EXCEPTIONS) is rejected on each shortcut whatever the calculation
+    gives."""
     group_settings = dict(NEURAL_parameters.NEURAL_parameters()[group], MISSING_DATA_RULE="reference",
                           FILTER_RULE=filter_rule)
     group_settings.update(changes)
     group_settings.update(top)
-    x = complete_recording(group)
-    complete = (x.T.copy(), PAIR) if group == "connectivity" else (x[:, 0].copy(), None)
-    expected = raises(lambda: direct(group, feature, *complete, group_settings))
+    x, labels = complete_recording(group)
+    complete = (x.T.copy(), labels) if group == "connectivity" else (x[:, 0].copy(), None)
+    with settings_checks_bypassed(monkeypatch):
+        expected = raises(lambda: direct(group, feature, *complete, group_settings))
+    if parity_exception(feature, changes):
+        expected = True
     for case, (samples, labels) in shortcut_inputs(group).items():
         assert raises(lambda: direct(group, feature, samples, labels, group_settings)) == expected, case
 
@@ -1388,34 +1533,146 @@ def rng_unchanged(call):
     return result
 
 
+def rejects_surrogates(call):
+    """call raises the settings check's ValueError for coherence_zero_level
+    'surr'."""
+    with pytest.raises(ValueError, match=re.escape("params['connectivity']['coherence_zero_level'] must be 'analytic' "
+                                                   "or '' (no threshold); 'surr' (the surrogate threshold) is not "
+                                                   "supported, as it never produced a value; got 'surr'")):
+        call()
+
+
+# Where the calculation computes no surrogate threshold and returns NaN for
+# 'surr', as before step d: (channel labels, changes of params['connectivity'],
+# the NaN of a direct call)
+WITHOUT_THRESHOLD = {"no pair": (SAME_SIDE, {}, [NAN] * 4),
+                     "no band with an FFT bin": (PAIR, {"freq_bands": [NO_BIN]}, [NAN])}
+
+
 @pytest.mark.parametrize("rule", ["original", "reference"])
-def test_no_pair_with_surrogates_runs_no_surrogate(rule, monkeypatch):
-    """Two channels on the same side, coherence_zero_level 'surr': NaN for
-    each band, without any surrogate and with numpy's global random state
-    unchanged, called directly and from generate_all_features."""
+@pytest.mark.parametrize("case", list(WITHOUT_THRESHOLD))
+def test_surrogates_are_rejected_where_the_calculation_gives_nan(case, rule, monkeypatch):
+    """coherence_zero_level 'surr', the one exception to the parity rule
+    (PARITY_EXCEPTIONS): two channels on the same side, or a pair whose only
+    band has no FFT bin, where the calculation returns NaN without a surrogate
+    (as before step d). generate_all_features rejects it before any epoch with
+    either rule. A direct call on complete samples, which is not checked,
+    gives the calculation's NaN, as before; with the reference rule its
+    no-pair shortcut rejects it. Each without any surrogate and with numpy's
+    global random state unchanged."""
+    labels, changes, nan = WITHOUT_THRESHOLD[case]
     made = []
     real = connectivity_features.rand_phase
     monkeypatch.setattr(connectivity_features, "rand_phase", lambda *a, **k: made.append(1) or real(*a, **k))
-    params = with_changes(rule, "connectivity", {"coherence_zero_level": "surr", "coherence_surr_iter": 3})
+    params = with_changes(rule, "connectivity", dict(changes, coherence_zero_level="surr", coherence_surr_iter=3))
     x = clean(128, 2)
-    value = rng_unchanged(lambda: connectivity_features.main_connectivity(
-        x[:16 * FS].T.copy(), FS, "connectivity_coh_mean", np.array(SAME_SIDE),
-        NEURAL_parameters.group_settings(params, "connectivity")))
-    np.testing.assert_array_equal(value, [NAN] * 4)
-    out = rng_unchanged(lambda: run(x, SAME_SIDE, ["connectivity_coh_mean"], params))
-    assert np.isnan(out[2]["connectivity_coh_mean"]).all()
+
+    def call():
+        return connectivity_features.main_connectivity(x[:16 * FS].T.copy(), FS, "connectivity_coh_mean",
+                                                       np.array(labels),
+                                                       NEURAL_parameters.group_settings(params, "connectivity"))
+
+    if rule == "reference" and labels == SAME_SIDE:
+        rng_unchanged(lambda: rejects_surrogates(call))
+    else:
+        np.testing.assert_array_equal(rng_unchanged(call), nan)
+    rng_unchanged(lambda: rejects_surrogates(lambda: run(x, labels, ["connectivity_coh_mean"], params)))
+    with settings_checks_bypassed(monkeypatch):  # the calculation itself: NaN, as before step d
+        out = rng_unchanged(lambda: run(x, labels, ["connectivity_coh_mean"], params))
+    np.testing.assert_array_equal(out[2]["connectivity_coh_mean"], nan)  # NaN for each band
     assert made == []
 
 
 def test_no_pair_left_runs_no_surrogate(monkeypatch):
-    """With the reference rule, the only pair missing a sample in the epoch:
-    NaN, without any surrogate, numpy's global random state unchanged."""
+    """With the reference rule, the only pair missing a sample in the epoch,
+    coherence_zero_level 'surr': rejected on the shortcut as on complete
+    samples, without any surrogate, numpy's global random state unchanged."""
     made = []
     monkeypatch.setattr(connectivity_features, "rand_phase", lambda *a, **k: made.append(1))
     params = with_changes("reference", "connectivity", {"coherence_zero_level": "surr", "coherence_surr_iter": 3})
     x = clean(16, 2).T.copy()
     x[0, 100] = np.nan
-    value = rng_unchanged(lambda: connectivity_features.main_connectivity(
-        x, FS, "connectivity_coh_mean", np.array(PAIR), NEURAL_parameters.group_settings(params, "connectivity")))
-    np.testing.assert_array_equal(value, [NAN] * 4)
+    rng_unchanged(lambda: rejects_surrogates(lambda: connectivity_features.main_connectivity(
+        x, FS, "connectivity_coh_mean", np.array(PAIR), NEURAL_parameters.group_settings(params, "connectivity"))))
     assert made == []
+
+
+# Settings rejected up front also where the recording never reaches the
+# calculation that reads them, as neural_eeg_features 0.6.1 checks its
+# settings whatever the data: (label, channels, samples, missing-data rule,
+# feature, group, changes of params[group], the start of the message)
+REGARDLESS_OF_DATA = [("two channels on the same side, zero level 'nope', %s rule" % rule, SAME_SIDE, "clean", rule,
+                       "connectivity_coh_mean", "connectivity", {"coherence_zero_level": "nope"},
+                       "params['connectivity']['coherence_zero_level'] must be 'analytic' or ''") for rule in BOTH]
+REGARDLESS_OF_DATA.append(("a pair of zero channels, qmax 1, reference rule", PAIR, "zero", "reference", "FD", "FD",
+                           {"qmax": 1}, "params['FD']['qmax'] must be a number from 2"))
+
+
+def test_rejected_regardless_of_the_data(monkeypatch):
+    """The parity rule is defined on recordings that exercise a setting
+    (complete_recording: a valid hemisphere pair, non-flat signal); on others
+    a setting is rejected all the same. Two channels on the same side (no
+    pair: no coherence is computed) with coherence_zero_level 'nope', and a
+    pair of zero channels (flat: FD is NaN before Higuchi) with qmax 1:
+    generate_all_features rejects them before any epoch, naming the setting,
+    although its calculation, with every settings check bypassed, gives NaN
+    here, as before step d; on a recording that exercises them the
+    calculation raises."""
+    for label, channels, samples, rule, feature, group, changes, message in REGARDLESS_OF_DATA:
+        params = with_changes(rule, group, changes)
+        x = clean(16, 2) if samples == "clean" else np.zeros((16 * FS, 2))
+        exercising = complete_recording(group)
+        with pytest.raises(ValueError, match=re.escape(message)):
+            run(x, channels, [feature], params)
+        with settings_checks_bypassed(monkeypatch):
+            assert np.isnan(run(x, channels, [feature], params)[2][feature]).all(), label
+            assert raises(lambda: run(*exercising, [feature], params)), label
+
+
+def test_coherence_alpha_must_be_a_single_real_number():
+    """With the analytic threshold, coherence_zero_alpha must be one real
+    number: a Python or NumPy scalar of any real type (NaN included), as
+    neural_eeg_features 0.6.1 checks its alpha. Anything else is rejected
+    before computing, naming the setting: by generate_all_features (its
+    structure check, as before step 5) and, with the reference rule, by a
+    direct call's shortcut (two channels on the same side, a missing sample),
+    where the calculation would give NaN without reading it, and by every
+    direct call on a pair before computing, with either missing-data rule and
+    either hop rule (a review's call: two finite 1,024-sample channels at
+    64 Hz, C3_O1 and C4_O2, alpha np.array([.05, .05]), where the calculation
+    failed with a broadcast error). An array of two values breaks the
+    calculation on a pair (the parity matrix has it); True and a one-element
+    array compute there, and are rejected all the same."""
+    x = clean(16, 2).T.copy()
+    gapped = x.copy()
+    gapped[0, 100] = np.nan
+    shortcuts = [(x, SAME_SIDE), (gapped, PAIR)]
+    defaults = NEURAL_parameters.NEURAL_parameters()["connectivity"]
+    for alpha in (np.array([0.05, 0.05]), [0.05, 0.05], np.array([0.05]), True, np.bool_(True), 0.05 + 0j, "x", None):
+        message = re.escape("params['connectivity']['coherence_zero_alpha'] must be a single real number (a Python "
+                            "or NumPy scalar, not True or False, an array or a list); got %r" % (alpha,))
+        for bands in ({}, {"freq_bands": [NO_BIN]}):  # also where no band has an FFT bin
+            settings = dict(defaults, MISSING_DATA_RULE="reference", coherence_zero_alpha=alpha, **bands)
+            for samples, labels in shortcuts:
+                with pytest.raises(ValueError, match=message):
+                    direct("connectivity", "connectivity_coh_mean", samples, labels, settings)
+        assert x.shape == (2, 1024) and np.isfinite(x).all() and PAIR == ("C3_O1", "C4_O2")
+        for rule in BOTH:
+            for hop_rule in BOTH:
+                settings = dict(defaults, MISSING_DATA_RULE=rule, HOP_RULE=hop_rule, coherence_zero_alpha=alpha)
+                with pytest.raises(ValueError, match=message) as raised:
+                    direct("connectivity", "connectivity_coh_mean", x, PAIR, settings)
+                assert raised.value.__cause__ is None, (rule, hop_rule)  # before computing
+        for rule in BOTH:
+            with pytest.raises(ValueError, match=re.escape("params['connectivity']['coherence_zero_alpha']")):
+                run(x.T, PAIR, ["connectivity_coh_mean"], with_changes(rule, "connectivity",
+                                                                       {"coherence_zero_alpha": alpha}))
+    for alpha in (0.05, 1, np.float32(0.05), np.float16(0.5), np.int64(0), np.nan):
+        settings = dict(defaults, MISSING_DATA_RULE="reference", coherence_zero_alpha=alpha)
+        for samples, labels in shortcuts:
+            assert np.isnan(direct("connectivity", "connectivity_coh_mean", samples, labels, settings)).all()
+        assert np.isfinite(direct("connectivity", "connectivity_coh_mean", x, PAIR, settings)).all(), repr(alpha)
+        for rule in BOTH:
+            out = run(x.T, PAIR, ["connectivity_coh_mean"], with_changes(rule, "connectivity",
+                                                                         {"coherence_zero_alpha": alpha}))
+            assert np.isfinite(out[2]["connectivity_coh_mean"]).all(), (repr(alpha), rule)

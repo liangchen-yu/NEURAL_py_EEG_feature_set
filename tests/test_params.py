@@ -399,34 +399,143 @@ def test_the_threshold_does_not_reach_rEEG_or_connectivity_with_the_reference_ru
         assert np.isfinite(values[0, gap] if feature == "rEEG_median" else values[gap]).all(), feature
 
 
+SURROGATES = {"connectivity.coherence_zero_level": "surr", "connectivity.coherence_surr_iter": 3}
+
+
+def coherence_of_first_epoch(params):
+    """main_connectivity called directly on DATA's first 16 s epoch: complete
+    samples, so no settings check before the calculation."""
+    x = DATA["eeg_data"][CHANNELS].to_numpy()[:16 * FS].T.copy()
+    with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
+        warnings.simplefilter("ignore")
+        return connectivity_features.main_connectivity(x, FS, "connectivity_coh_mean", np.array(CHANNELS),
+                                                       NEURAL_parameters.group_settings(params, "connectivity"))
+
+
 def test_surrogate_settings_reach_the_coherence(monkeypatch):
     """coherence_zero_level 'surr' and coherence_surr_iter reach
-    connectivity_coh: it asks rand_phase for that many surrogates. The
-    surrogate threshold then fails (see the next test)."""
+    connectivity_coh in a direct call: it asks rand_phase for that many
+    surrogates. The surrogate threshold then fails (see the next test), so
+    generate_all_features rejects 'surr' up front, before any surrogate."""
     calls = []
     real = connectivity_features.rand_phase
     monkeypatch.setattr(connectivity_features, "rand_phase",
                         lambda x, N_iter=1: calls.append(N_iter) or real(x, N_iter))
-    params = change(**{"connectivity.coherence_zero_level": "surr", "connectivity.coherence_surr_iter": 3})
-    with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean"):
+    params = change(**SURROGATES)
+    with pytest.raises(ValueError, match=r"\['coherence_zero_level'\] must be 'analytic' or ''"):
         run(["connectivity_coh_mean"], params)
+    assert calls == []
+    with pytest.raises(ValueError, match="connectivity_coh_mean"):
+        coherence_of_first_epoch(params)
     assert calls == [3, 3]  # the two channels of the first pair, then the failure
 
 
-@pytest.mark.parametrize("settings, error", [
-    ({"connectivity.coherence_zero_level": "surr"}, IndexError),  # threshold of shape (1, N) as index
-    ({"connectivity.coherence_zero_level": ""}, ValueError),  # compares .lower (no call) with ""
-], ids=["surrogate threshold", "no threshold"])
-def test_known_coherence_failures_are_unchanged(settings, error):
-    """Two settings of connectivity_coh_mean fail in connectivity_coh, as in
-    the original: reported as "Feature function not found", the error above
-    being the cause. The default (the analytic threshold) does not reach these
-    lines. (A third, the Welch PSD with the analytic threshold, works since 3f:
-    tests/test_connectivity_windows.py.)"""
-    params = change(**settings)
-    with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
-        run(["connectivity_coh_mean"], params)
-    assert isinstance(raised.value.__context__, error)
+def test_the_surrogate_threshold_fails_in_the_calculation():
+    """coherence_zero_level 'surr' fails in connectivity_coh, as in the
+    original: a threshold of shape (1, N) used as an index. A direct call
+    reports it as a ValueError, the IndexError being the cause."""
+    with pytest.raises(ValueError, match="connectivity_coh_mean") as raised:
+        coherence_of_first_epoch(change(**SURROGATES))
+    assert isinstance(raised.value.__context__, IndexError)
+
+
+@pytest.mark.parametrize("rule", ["reference", "original"])
+def test_no_coherence_threshold_is_the_analytic_one_at_alpha_1(rule):
+    """coherence_zero_level '' (no threshold, as neural_eeg_features 0.6.1's
+    'none'; before step d it failed wherever a coherence was computed:
+    '.lower' was compared without being called) gives the outputs of the
+    analytic threshold at coherence_zero_alpha 1, which is 0: no coherence is
+    below it. Not those of the default threshold. With one window per epoch (16 s windows) both are
+    NaN with the reference hop rule (the default), as the reference package's
+    'none' (fewer than two windows)."""
+    outs = [run(["connectivity_coh_mean"], change(MISSING_DATA_RULE=rule, **{
+        "connectivity.coherence_zero_level": level, "connectivity.coherence_zero_alpha": alpha}))
+        for level, alpha in (("", 0.05), ("analytic", 1), ("analytic", 0.05))]
+    assert_same_outputs(outs[0], outs[1])
+    values = [per_epoch_values("connectivity_coh_mean", out) for out in outs]
+    assert np.isfinite(values[0]).all() and not np.array_equal(values[0], values[2])
+    one = [run(["connectivity_coh_mean"], change(MISSING_DATA_RULE=rule, **{
+        "connectivity.coherence_zero_level": level, "connectivity.coherence_zero_alpha": 1,
+        "connectivity.L_window": 16})) for level in ("", "analytic")]
+    assert_same_outputs(one[0], one[1])
+    assert np.isnan(per_epoch_values("connectivity_coh_mean", one[0])).all()
+
+
+# One real failure of each group's calculation, met by a direct call with
+# complete samples (no settings check first): (feature, its group's settings,
+# the name in the message, the error it causes, a part of its message)
+FAILURES = {
+    "spectral": ("spectral_flatness", {"method": "nope"}, "spectral_flatness", ValueError, "Unknown spectral method"),
+    "FD": ("FD", {"qmax": 1}, "fd_higuchi", np.linalg.LinAlgError, "SVD did not converge"),
+    "amplitude": ("amplitude_nope", {}, "amplitude_nope", NameError, "'amplitude_nope' is not defined"),
+    "rEEG": ("rEEG_nope", {}, "rEEG_nope", NameError, "'rEEG_nope' is not defined"),
+    "connectivity": ("connectivity_coh_mean", {"coherence_zero_level": "surr", "coherence_surr_iter": 2},
+                     "connectivity_coh_mean", IndexError, "too many indices for array")}
+
+
+@pytest.mark.parametrize("rule", ["reference", "original"])
+@pytest.mark.parametrize("group", list(FAILURES))
+def test_a_failure_names_the_feature_and_its_cause(group, rule):
+    """A feature function reports an error of its calculation as a ValueError,
+    as before (for a caller that catches it), that names the feature and the
+    error, raised from it: "Feature <name> failed: <type>: <message>". Before
+    step d it read "Feature function not found: <name>", whatever had failed.
+    One real failure per group, with either missing-data rule and either
+    filter (FD, amplitude and rEEG catch it in one place per filter)."""
+    feature, changes, name, kind, text = FAILURES[group]
+    x = DATA["eeg_data"][CHANNELS].to_numpy()[:16 * FS]
+    for filter_rule in ("reference", "original"):
+        settings = NEURAL_parameters.group_settings(change(
+            MISSING_DATA_RULE=rule, FILTER_RULE=filter_rule,
+            **{group + "." + key: value for key, value in changes.items()}), group)
+        quiet = contextlib.redirect_stdout(io.StringIO())
+        with pytest.raises(ValueError) as raised, warnings.catch_warnings(), quiet:
+            warnings.simplefilter("ignore")
+            if group == "connectivity":
+                connectivity_features.main_connectivity(x.T.copy(), FS, feature, np.array(CHANNELS), settings)
+            else:
+                MAIN[group](x[:, 0].copy(), FS, feature, settings)
+        cause = raised.value.__cause__
+        assert type(cause) is kind and text in str(cause), filter_rule
+        assert str(raised.value) == "Feature %s failed: %s: %s" % (name, kind.__name__, cause), filter_rule
+
+
+# For each group: (its module, a function of its calculation that the empty
+# error replaces there, the feature that reaches it, the name in the message)
+EMPTY_ERRORS = {"spectral": (spectral_features, "spectral_flatness", "spectral_flatness", "spectral_flatness"),
+                "FD": (fd_features, "_band_fd", "FD", "fd_higuchi"),
+                "amplitude": (amplitude_features, "_band_value", "amplitude_env_mean", "amplitude_env_mean"),
+                "rEEG": (rEEG, "_summary", "rEEG_median", "rEEG_median"),
+                "connectivity": (connectivity_features, "connectivity_BSI", "connectivity_BSI", "connectivity_BSI")}
+
+
+def test_an_error_without_a_message_keeps_the_template(monkeypatch):
+    """An error of the calculation without a message (RuntimeError()) gives
+    "Feature <name> failed: RuntimeError: ", the template of
+    test_a_failure_names_the_feature_and_its_cause with an empty message,
+    raised from it. Each group, with either missing-data rule and filter."""
+    x = DATA["eeg_data"][CHANNELS].to_numpy()[:16 * FS]
+
+    def fail(*args, **kwargs):
+        raise RuntimeError()
+
+    for group, (module, function, feature, name) in EMPTY_ERRORS.items():
+        with monkeypatch.context() as m:
+            m.setattr(module, function, fail)
+            for rule in ("reference", "original"):
+                for filter_rule in ("reference", "original"):
+                    settings = NEURAL_parameters.group_settings(change(MISSING_DATA_RULE=rule,
+                                                                       FILTER_RULE=filter_rule), group)
+                    with (pytest.raises(ValueError) as raised, warnings.catch_warnings(),
+                          contextlib.redirect_stdout(io.StringIO())):
+                        warnings.simplefilter("ignore")
+                        if group == "connectivity":
+                            connectivity_features.main_connectivity(x.T.copy(), FS, feature, np.array(CHANNELS),
+                                                                    settings)
+                        else:
+                            MAIN[group](x[:, 0].copy(), FS, feature, settings)
+                    assert type(raised.value.__cause__) is RuntimeError, (group, rule, filter_rule)
+                    assert str(raised.value) == "Feature %s failed: RuntimeError: " % name, (group, rule, filter_rule)
 
 
 def with_gap(channels, channel, start, seconds):
@@ -496,7 +605,7 @@ def test_a_channel_without_data_in_an_epoch(channel, rule, feature):
         return
     for settings, start, seconds in [(original_rule(), 40, 16), (neural_outputs.original_settings(), 32, 64)]:
         data = with_gap(CHANNELS, channel, start, seconds)
-        with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
+        with pytest.raises(ValueError, match="Feature %s failed: " % feature) as raised:
             run([feature], settings, data)
         cause = raised.value.__context__
         if feature == "connectivity_coh_mean":
@@ -527,7 +636,7 @@ def test_an_epoch_with_one_of_two_channels_missing(feature):
     skipped = [10]  # the epoch starting at 40 s
     assert np.flatnonzero(np.isnan(values).all(axis=1)).tolist() == skipped
     assert np.isfinite(np.delete(values, skipped, axis=0)).all()
-    with pytest.raises(ValueError, match="Feature function not found: " + feature) as raised:
+    with pytest.raises(ValueError, match="Feature %s failed: " % feature) as raised:
         run([feature], original_rule(), with_gap(["F3_C3"] + pair, "C3_O1", 40, 16))
     # the failure behind it, exactly (not any error wrapped in the same message): BSI finds no window
     # in the empty channel; corr has no sample left in the pair for the Hilbert transform
@@ -561,7 +670,7 @@ def test_known_coherence_failure_with_missing_samples_with_the_original_rule(cha
     data = with_gap(pair, channel, 41, seconds)
 
     def cause(settings):
-        with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
+        with pytest.raises(ValueError, match="Feature connectivity_coh_mean failed: ") as raised:
             run([feature], settings, data)
         return str(raised.value.__context__)
 
@@ -677,7 +786,7 @@ def test_known_failure_with_staggered_pair_gaps_with_the_original_rule():
     the values of the other pair alone, and every feature has values."""
     data = with_gap(CHANNELS, "C3_O1", 40, 8)
     edge_cases.set_values(data["eeg_data"], "C4_O2", 48 * FS, 56 * FS, np.nan)
-    with pytest.raises(ValueError, match="Feature function not found: connectivity_corr") as raised:
+    with pytest.raises(ValueError, match="Feature connectivity_corr failed: ") as raised:
         run(None, original_rule(), data)
     cause = raised.value.__context__
     assert isinstance(cause, ValueError) and str(cause) == "N must be positive."

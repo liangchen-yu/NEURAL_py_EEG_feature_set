@@ -20,6 +20,7 @@ import contextlib
 import copy
 import io
 import math
+import re
 import traceback
 import warnings
 
@@ -414,7 +415,7 @@ def test_unequal_default_windows_fail_with_the_original_rule(missing, windows):
     x1, x2 = np.random.default_rng(10).normal(size=(2, 1024))
     x2[300:300 + missing] = np.nan
     for a, b in ((x1, x2), (x2, x1)):
-        with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
+        with pytest.raises(ValueError, match="Feature connectivity_coh_mean failed: ") as raised:
             coherence(a, b, 64, **ORIGINAL_RULE)
         assert "(%d,2049)" % windows in str(raised.value.__context__)
     x2[300:1005] = np.nan  # 319 samples left: one window
@@ -451,7 +452,7 @@ def test_equal_counts_of_shifted_windows_with_the_original_rule(rate, spare):
         assert np.isfinite(coherence(x1, short, rate, **ORIGINAL_RULE)).all()
         assert (coherence(x1, short, rate, **ORIGINAL_RULE) != clean).any()
     short[300:301 + spare] = np.nan
-    with pytest.raises(ValueError, match="Feature function not found: connectivity_coh_mean") as raised:
+    with pytest.raises(ValueError, match="Feature connectivity_coh_mean failed: ") as raised:
         coherence(x1, short, rate, **ORIGINAL_RULE)
     # exactly the unequal window counts (13 and 12), not any error wrapped in the same message
     cause = raised.value.__context__
@@ -695,14 +696,21 @@ def test_the_limits_themselves_are_accepted(group, overlap):
 
 @pytest.mark.parametrize("key, value, feature, outcome", [
     ("spectral__overlap", -50, "spectral_diff", "accepted"),
-    ("spectral__overlap", 100, "spectral_diff", "not found"),
-    ("spectral__L_window", 0, "spectral_flatness", "not found"),
+    ("spectral__overlap", 100, "spectral_diff", "rejected"),
+    ("spectral__L_window", 0, "spectral_flatness", "rejected"),
     ("connectivity__overlap", 100, "connectivity_coh_mean", "accepted, Bartlett"),
-    ("connectivity__overlap", 100, "connectivity_coh_mean", "not found"),
-    ("connectivity__L_window", 0, "connectivity_BSI", "not found"),
-    ("rEEG__L_window", 0, "rEEG_median", "ZeroDivision")])
-def test_the_original_rule_checks_no_more_than_before(key, value, feature, outcome):
-    """As before the change (Bartlett does not read the connectivity overlap)."""
+    ("connectivity__overlap", 100, "connectivity_coh_mean", "rejected"),
+    ("connectivity__L_window", 0, "connectivity_BSI", "rejected"),
+    ("rEEG__L_window", 0, "rEEG_median", "rejected")])
+def test_the_original_rule_rejects_only_what_fails(key, value, feature, outcome):
+    """With the original hop rule the windows accepted before are accepted
+    (Bartlett does not read the connectivity overlap); those that failed in
+    the calculation ("Feature function not found") are rejected before any
+    epoch since step d, with a ValueError naming them
+    (utils.check_calculation_settings; the parity matrix of
+    tests/test_missing_data.py); rEEG's range window of 0 s before step d
+    raised ZeroDivisionError in generate_all_features' arithmetic of its
+    own windows."""
     params = settings(**{key: value, "HOP_RULE": "original"})
     if outcome == "accepted, Bartlett":
         changed(params, BARTLETT)
@@ -710,11 +718,10 @@ def test_the_original_rule_checks_no_more_than_before(key, value, feature, outco
     x = inputs.make_input("64 Hz")[0][:130 * 64, :2]
     if outcome == "accepted":
         assert np.isfinite(run([feature], params, 64, x)[4].to_numpy(dtype=float)).all()
-    elif outcome == "not found":
-        with pytest.raises(ValueError, match="Feature function not found: " + feature):
-            run([feature], params, 64, x)
-    else:
-        with pytest.raises(ZeroDivisionError):
+    elif outcome == "rejected":
+        group = key.split("__")[0]
+        with pytest.raises(ValueError, match="^%s.* with %s; " % (re.escape("params['%s']['L_window'] = " % group),
+                                                                  re.escape("params['HOP_RULE'] = 'original'"))):
             run([feature], params, 64, x)
 
 

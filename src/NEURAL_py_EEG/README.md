@@ -89,15 +89,20 @@ All default parameters are set in the function `NEURAL_parameters()` in the file
   feats_per_epochs, feat_pd_names, feat_st, feats_median_ch, feats_median_all = generate_all_features.generate_all_features(data_st, feat_set=feature_set, params=params)
 ```
 `params` is not changed by the call; a missing, unknown or mistyped setting raises
-`ValueError` naming it. The defaults are those of the original NEURAL (commit 78c9425), except
-those changed in steps 3 and 4 of the changes to match neural_eeg_features 0.6.1 (16 s epochs
-with 75 % overlap; 4 s Blackman-Harris spectral and connectivity windows with 75 % overlap and a
-4096-point FFT, with the Welch PSD; the hops between windows, `params['HOP_RULE']`; rEEG; and the
-band-pass filter of the amplitude, FD and rEEG features and `connectivity_corr`,
+`ValueError` naming it, and so does a setting that the calculation cannot use, before any epoch.
+The defaults are those of the original NEURAL (commit 78c9425), except those changed to match
+neural_eeg_features 0.6.1: in step 3, 16 s epochs with 75 % overlap; 4 s Blackman-Harris spectral
+and connectivity windows with 75 % overlap and a 4096-point FFT, with the Welch PSD; the hops
+between windows, `params['HOP_RULE']`; and rEEG (one 1-20 Hz band, its own 128 s windows). In
+step 4, the band-pass filter of the amplitude, FD and rEEG features and `connectivity_corr`,
 `params['FILTER_RULE']`: the whole recording of each channel, a Tukey taper and an order-21
 Butterworth band-pass, so that an epoch's values depend on the whole recording, and
-`FILTER_REPLACE_ARTEFACTS` has no effect); the repository's README shows how to
-restore the original settings, and what `generate_all_features` reads from `params`.
+`FILTER_REPLACE_ARTEFACTS` has no effect. In step 5, the handling of missing samples (NaN),
+`params['MISSING_DATA_RULE'] = 'reference'` with `params['EPOCH_IGNORE_PRC_NANS'] = 20`; with it,
+since step c, a value whose denominator is 0 (a flat channel, no power) is NaN, and the
+connectivity features pair channels by the reference package's rules. The repository's README
+describes each and shows how to restore the original settings, and what `generate_all_features`
+reads from `params`.
 
 
 ## Quantitative features
@@ -120,10 +125,10 @@ in more detail:
 | FD                         | fractal dimension                                                             | yes |
 | amplitude\_skew            | time-domain signal: skewness (absolute value, bias-corrected)                 | yes |
 | amplitude\_kurtosis        | time-domain signal: kurtosis (Pearson, bias-corrected)                        | yes |
-| amplitude\_env\_mean       | envelope: mean value                                                          | yes |
-| amplitude\_env\_SD         | envelope: standard deviation (SD)                                             | yes |
+| amplitude\_env\_mean       | squared Hilbert envelope: mean value                                          | yes |
+| amplitude\_env\_SD         | squared Hilbert envelope: standard deviation (SD)                             | yes |
 | connectivity\_BSI          | brain symmetry index (see Van Putten 2007)                                    | yes |
-| connectivity\_corr         | correlation (Pearson) between envelopes of hemisphere-paired channels         | yes |
+| connectivity\_corr         | correlation (Pearson) of squared Hilbert envelopes of hemisphere pairs        | yes |
 | connectivity\_coh\_mean    | coherence: mean value                                                         | yes |
 | rEEG\_median               | range EEG: median                                                             | yes |
 | rEEG\_lower\_margin        | range EEG: lower margin (5th percentile)                                      | yes |

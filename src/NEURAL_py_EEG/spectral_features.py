@@ -501,11 +501,13 @@ def spectral_diff(x, Fs, feat_name, params_st):
 
     NaN: a window with any NaN sample has an all-NaN spectrum; the
     differences that involve it are NaN and left out of the median. With no
-    valid difference the result is NaN, with a numpy RuntimeWarning: a single
-    window (with the defaults, 4 s windows with 75 % overlap, any input shorter
-    than 5 s at whole-number rates, including inputs shorter than the window)
-    gives "Mean of empty slice"; every window NaN gives "All-NaN slice
-    encountered".
+    valid difference the result is NaN. A single window (with the defaults,
+    4 s windows with 75 % overlap, any input shorter than 5 s at whole-number
+    rates, including inputs shorter than the window): with the reference
+    missing-data rule NaN for every band without a warning, as
+    neural_eeg_features 0.6.1 (spectral.spectral_features); with 'original'
+    with numpy's RuntimeWarning "Mean of empty slice", as before. Every window
+    NaN (only with 'original') gives "All-NaN slice encountered".
 
     :param x: Epoch data
     :param Fs: Sampling frequency
@@ -526,10 +528,15 @@ def spectral_diff(x, Fs, feat_name, params_st):
 
     featx = np.empty(N_freq_bands)
     featx.fill(np.nan)
+    # each band checked (band_bins: ValueError for an invalid one) before the
+    # shortcut below, as before step d with any number of windows
+    bins = [band_bins(band[0], band[1], Nfreq, Fs) for band in freq_bands]
     undefined_as_nan = NEURAL_parameters.undefined_as_nan(params_st)
+    if undefined_as_nan and N_epochs < 2:
+        return featx  # NaN without warnings: no two consecutive windows (as neural_eeg_features 0.6.1)
 
     for p in range(N_freq_bands):
-        ibandpass = band_bins(freq_bands[p][0], freq_bands[p][1], Nfreq, Fs)
+        ibandpass = bins[p]
         if ibandpass.size == 0:
             continue  # NaN: a band with no bins
         if undefined_as_nan:
@@ -641,8 +648,9 @@ def main_spectral(x, Fs, feat_name, params=None):
         else:
             raise ValueError("No default parameters found")
     # Reject unusable bands before computing (as neural_eeg_features 0.6.1),
-    # outside the try below, which reports every error as "Feature function
-    # not found". Only the bands this feature uses are checked.
+    # outside the try below, which reports any error of the calculation as
+    # "Feature <name> failed" (utils.feature_error). Only the bands this
+    # feature uses are checked.
     if feat_name in BAND_FEATURES:
         for p, band in enumerate(params["freq_bands"]):
             check_band(band[0], band[1], Fs, "spectral freq_bands[%d]" % p)
@@ -660,7 +668,7 @@ def main_spectral(x, Fs, feat_name, params=None):
     # window name are checked first (utils.check_feature_settings).
     if NEURAL_parameters.missing_data_rule(params) == "reference" and not np.isfinite(
             np.asarray(x, dtype=float)).all():
-        utils.check_feature_settings(feat_name, params, Fs)
+        utils.check_feature_settings(feat_name, params, Fs, len(x))
         if feat_name == "spectral_edge_frequency":
             return np.nan
         return np.full(len(params["freq_bands"]), np.nan)
@@ -670,7 +678,7 @@ def main_spectral(x, Fs, feat_name, params=None):
             featx = eval("spectral_power")(x, Fs, feat_name, params)
         else:
             featx = eval(feat_name)(x, Fs, feat_name, params)
-    except:
-        raise ValueError("Feature function not found: %s" % feat_name)
+    except Exception as error:
+        raise utils.feature_error(feat_name, error) from error
 
     return featx

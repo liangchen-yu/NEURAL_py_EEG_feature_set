@@ -248,7 +248,7 @@ def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
         if NEURAL_parameters.filter_rule(params) == "reference" and not len(freq_bands) == 0 and filtered is None:
             utils.check_bandpass(utils.filter_bands(params["freq_bands"]), Fs, len(x), "rEEG freq_bands")
             utils.check_finite_samples(x, "x")
-        utils.check_feature_settings(feat_name, params, Fs)
+        utils.check_feature_settings(feat_name, params, Fs, len(x))
         reference_bands = NEURAL_parameters.filter_rule(params) == "reference" and not len(freq_bands) == 0
         return np.full(len(utils.filter_bands(params["freq_bands"])) if reference_bands else N_freq_bands, np.nan)
 
@@ -269,8 +269,8 @@ def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
             )
             try:
                 featx[n] = _summary(feat_name, reeg, rule)
-            except:
-                raise ValueError("Feature function not found: %s" % feat_name)
+            except Exception as error:
+                raise utils.feature_error(feat_name, error) from error
         return featx
 
     x_orig = x.copy()
@@ -302,7 +302,7 @@ def main_rEEG(x, Fs, feat_name, params=None, filtered=None):
 
         try:
             featx[n] = _summary(feat_name, reeg, rule)
-        except:
-            raise ValueError("Feature function not found: %s" % feat_name)
+        except Exception as error:
+            raise utils.feature_error(feat_name, error) from error
 
     return featx

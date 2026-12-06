@@ -434,15 +434,38 @@ def test_small_numpy_integers_are_rejected(dtype, bad):
 # ---------------------------------------------------------------------------
 # Other consumers
 # ---------------------------------------------------------------------------
-@pytest.mark.parametrize("n, single", [(1, True), (255, True), (256, True), (319, True), (320, False), (1024, False)])
-def test_spectral_diff_needs_two_windows(n, single):
+EIGHT_SECONDS = {"L_window": 8, "overlap": 0}  # windows of 512 samples at 64 Hz, 512 apart
+
+
+@pytest.mark.parametrize("n, single, changes", [
+    (1, True, {}), (255, True, {}), (256, True, {}), (319, True, {}), (320, False, {}), (1024, False, {}),
+    (1023, True, EIGHT_SECONDS), (1024, False, EIGHT_SECONDS)])
+def test_spectral_diff_needs_two_windows(n, single, changes):
     """At the defaults and 64 Hz, 320 samples (5 s): two windows of 256 samples,
-    64 apart. A single window gives NaN, with numpy's warning."""
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        result = spectral_features.main_spectral(EPOCH[:n].copy(), 64, "spectral_diff", spectral())
-    messages = {str(w.message) for w in caught}
-    assert np.isnan(result).all() == single and ("Mean of empty slice" in messages) == single
+    64 apart; with 8 s windows without overlap, 1024 samples. A single window
+    (or none) gives NaN: with the reference missing-data rule (the default)
+    without a warning, as neural_eeg_features 0.6.1 (NaN for fewer than two
+    windows); with the original rule with numpy's warning, as before. Both
+    rules give the same values. spectral_diff itself (main_spectral checks
+    the bands first) raises for an invalid band ([4, 1] Hz) with any number
+    of windows, as before step d: the bands are checked before the shortcut
+    (also a review's call: one 16 s window of 16 s)."""
+    results = []
+    for rule in ("reference", "original"):
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            results.append(spectral_features.main_spectral(EPOCH[:n].copy(), 64, "spectral_diff",
+                                                           spectral(MISSING_DATA_RULE=rule, **changes)))
+        messages = {str(w.message) for w in caught}
+        assert np.isnan(results[-1]).all() == single
+        assert messages == ({"Mean of empty slice"} if single and rule == "original" else set()), rule
+        for samples, windows in ((n, changes), (1024, {"L_window": 16})):
+            with (pytest.raises(ValueError, match="upper edge must be above the lower edge"),
+                  warnings.catch_warnings()):
+                warnings.simplefilter("ignore")
+                spectral_features.spectral_diff(EPOCH[:samples].copy(), 64, "spectral_diff", spectral(
+                    MISSING_DATA_RULE=rule, freq_bands=[[4., 1.]], **windows))
+    np.testing.assert_array_equal(results[0], results[1])
 
 
 def test_connectivity_does_not_read_the_spectral_windows():
