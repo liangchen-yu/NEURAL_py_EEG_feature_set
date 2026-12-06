@@ -20,6 +20,14 @@ weeks), will generate features from bursts annotations (e.g. maximum inter-burst
 interval). Burst annotations require a separate package, also available on
 [github](https://github.com/otoolej/py_burst_detector). 
 
+The bundled preterm EEG burst detector (`src/NEURAL_py_EEG/_burst_detector/`, since step 6a of
+the changes to match neural_eeg_features 0.6.1) is based on John M. O'Toole's
+[py_burst_detector](https://github.com/otoolej/py_burst_detector) (University College Cork,
+2019, BSD 3-Clause), as adapted in neural_eeg_features 0.6.1, from which it is bundled with that
+package's author's permission. `generate_all_features` does not use it yet (step 6b): until then
+the IBI features still need the separate package above. See `NOTICE` and
+`licenses/burst-detector.txt`.
+
 Full details of the methods can be found in: `JM O’Toole and GB Boylan (2017). NEURAL:
 quantitative features for newborn EEG using Matlab. ArXiv e-prints, arXiv:1704.05694`
 available at https://arxiv.org/abs/1704.05694.
@@ -407,6 +415,12 @@ ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+The bundled burst detector (`src/NEURAL_py_EEG/_burst_detector/`) is under its own BSD 3-Clause
+notice, `Copyright (c) 2019, John M. O'Toole, University College Cork`: the full text is in
+`licenses/burst-detector.txt` and in the header of each of its six modules; its `__init__.py` has
+the copyright line, the SPDX identifier and a pointer to that file. `NOTICE` describes what is
+bundled.
+
 
 ## References
 
@@ -578,7 +592,9 @@ run with the same library versions on the same computer:
 - the one-off comparison with the 2020 environment and the web-browser check
   described below.
 
-Not covered: IBI (burst) features, which need a separate burst detector; real
+Not covered: IBI (burst) features through `generate_all_features`, which still need a separate
+burst detector (the bundled one, step 6a, is compared with neural_eeg_features 0.6.1 on its own in
+`tests/test_burst_detector.py`, and used from step 6b); real
 recordings; parameter settings other than those above; categorical, interval
 or multi-level row indexes; macOS. Windows has been tested locally, and CI
 runs on Windows and Ubuntu.
@@ -738,8 +754,14 @@ reference values for each group.
   cannot pass until a later change of the steps to match it are strict
   expected failures naming that change. At the defaults 19 of the 23
   features match it on the tested recordings (all but IBI): 162 of the 170
-  comparisons pass, and the 8 IBI summaries wait for step 6. The reference
+  comparisons pass, and the 8 IBI summaries wait for step 6b. The reference
   package is not needed to run the tests.
+- The bundled burst detector (step 6a): `tests/test_burst_detector.py` checks
+  it against values frozen from neural_eeg_features 0.6.1 and, when that
+  package is next to this repository (or in `NEURAL_EEG_FEATURES_REFERENCE`),
+  bit for bit against it on synthetic 64 Hz recordings. Numba is optional:
+  without it the detector's Higuchi loop runs as plain Python, with the same
+  results.
 
 **Tested versions** (native, Windows 11, Python 3.14.7; historical: all 28 tests of the suite at that time passed)
 

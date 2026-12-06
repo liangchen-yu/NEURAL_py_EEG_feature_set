@@ -1,0 +1,4 @@
+# The bundled burst detector's stored filters are checked byte for byte
+# (SHA-256, tests/test_burst_detector.py): never convert their line endings.
+src/NEURAL_py_EEG/_burst_detector/_resources/detector_filters.json -text
+src/NEURAL_py_EEG/_burst_detector/_resources/ellip_filters.npz binary

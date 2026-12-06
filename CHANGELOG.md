@@ -610,6 +610,34 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   - Runtime at the defaults: about 2.5 to 2.9 times that at the original settings, depending on
     recording length and machine (here 2.7 times for 5 min, 2.5 times for 60 min).
   - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 15.
+- **The reference package's burst detector bundled** (6a; no output changes: nothing uses it
+  yet). `src/NEURAL_py_EEG/_burst_detector/` (private) holds the burst detector and IBI summaries
+  of neural_eeg_features 0.6.1, bundled with its author's permission, with the numerical code
+  unchanged: `detect_bursts` (one bipolar channel in microvolts at exactly 64 Hz; annotations,
+  scores and the filters' metadata) and `compute_ibi_features`; the stored filter coefficients
+  and states (`_resources/detector_filters.json`) and the original elliptic coefficients
+  (`_resources/ellip_filters.npz`), byte for byte, as package data read with
+  `importlib.resources`. Only imports and packaging are adapted (each module's header lists its
+  changes). Numba is optional and not a dependency: with it the Higuchi loop is compiled as in
+  the reference package, without it the same loop runs as plain Python, with the same results.
+  - Licence: the detector's BSD 3-Clause notice (`Copyright (c) 2019, John M. O'Toole,
+    University College Cork`) in each bundled module's header, in the new
+    `licenses/burst-detector.txt` and `NOTICE` (both listed as licence files in
+    `pyproject.toml`, so the wheel and the sdist carry them) and in the README.
+  - `.gitattributes`: the stored-filter JSON is never converted to other line endings (its
+    SHA-256 is checked), the NPZ is binary.
+  - `generate_all_features` and `IBI_features.main_IBI` are unchanged: the IBI features still
+    need the separate py_burst_detector package and are NaN without it (step 6b switches them).
+    The defaults and the original settings are unchanged.
+  - `tests/test_burst_detector.py`: the bundled files (SHA-256 of the modules and resources,
+    the stored filters, the licence files and packaging metadata), the stored filters used
+    without any filter designed, values frozen from the reference package (annotations,
+    summaries and scores of synthetic recordings; summaries of hand-made annotations; the
+    per-channel IBI values of the two 64 Hz inputs of
+    `tests/data/reference_neural_eeg_features_0.6.1.json`), the rules after the classifier,
+    the reference package's errors (the 64 Hz requirement included), bit for bit with the
+    reference package when it is present, and Numba optional.
+  - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 16.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

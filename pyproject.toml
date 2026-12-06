@@ -9,7 +9,8 @@ description = "A Neonatal EEG Pre-Processing and Feature Set in python"
 readme = "README.md"
 authors = [{ name = "Brian Murphy", email = "Brian.M.Murphy@umail.ucc.ie" }]
 license = "BSD-3-Clause"
-license-files = ["LICENSE.md"]
+# NOTICE and licenses/burst-detector.txt: the bundled burst detector's notice.
+license-files = ["LICENSE.md", "NOTICE", "licenses/burst-detector.txt"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Operating System :: OS Independent",
@@ -37,6 +38,13 @@ dev = ["pytest>=9.1"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+# The bundled burst detector's stored filters, read with importlib.resources.
+[tool.setuptools.package-data]
+"NEURAL_py_EEG._burst_detector" = [
+    "_resources/detector_filters.json",
+    "_resources/ellip_filters.npz",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

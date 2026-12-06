@@ -1,0 +1,24 @@
+Third-party notices for NEURAL_py_EEG
+
+Bundled burst detector
+
+src/NEURAL_py_EEG/_burst_detector/ bundles the burst detector and the IBI
+summaries of neural_eeg_features 0.6.1. Its detector adapts py_burst_detector
+(2019) and retains its trained classifier parameters (_detector_parameters.py)
+and its elliptic filter coefficients (_resources/ellip_filters.npz);
+_resources/detector_filters.json holds the stored filter coefficients and
+unit-step states of neural_eeg_features 0.6.1.
+
+Permission: the author of neural_eeg_features gave full permission (25 Nov
+meeting) to redistribute under BSD-3, credited to him: the burst detector from
+neural_eeg_features 0.6.1, including his 0.6.1 adaptations, the IBI wrapper,
+the filter, numeric and Higuchi helpers, and the generated filter-coefficient
+files (detector_filters.json, ellip_filters.npz).
+
+The Python files carry the notice in their headers; the two resource files
+are kept byte for byte and are covered by it here. This material is
+distributed under the BSD 3-Clause licence in licenses/burst-detector.txt:
+
+    Copyright (c) 2019, John M. O'Toole, University College Cork
+
+The rest of NEURAL_py_EEG is under the licence in LICENSE.md.
