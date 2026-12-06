@@ -354,13 +354,20 @@ def test_the_default_n_fft_covers_rates_up_to_1024_hz(rate, size):
 @pytest.mark.parametrize("rate, size", [(1024.25, 4097), (2000, 8000)])
 def test_higher_rates_raise_at_the_default_n_fft(rate, size):
     """As in the reference package; None or a longer n_fft works. Features
-    without windows are unaffected."""
+    without windows are unaffected. A default call raises the bundled burst
+    detector's 64 Hz error first (its IBI features, step 6b; the reference
+    package checks the rate first), and this one with the original
+    missing-data rule."""
     n = int(17 * rate)
     for feat_set in ([f] for f in WINDOWED):
         with pytest.raises(ValueError, match="at least the window length in samples .*has %d samples" % size):
             run(feat_set, n=n, rate=rate)
-    with pytest.raises(ValueError, match="at least the window length in samples"):
+    with pytest.raises(ValueError, match="^IBI burst detection requires EEG sampled at exactly 64 Hz"):
         run(None, n=n, rate=rate)
+    original = NEURAL_parameters.NEURAL_parameters()
+    original["MISSING_DATA_RULE"] = "original"
+    with pytest.raises(ValueError, match="at least the window length in samples"):
+        run(None, original, n=n, rate=rate)
     assert np.isfinite(run(PERIODOGRAM, n=n, rate=rate)[4].to_numpy(dtype=float)).all()
     for n_fft in (None, 8192):
         assert np.isfinite(run(WINDOWED, params_with(n_fft=n_fft), n=n, rate=rate)[4].to_numpy(dtype=float)).all()

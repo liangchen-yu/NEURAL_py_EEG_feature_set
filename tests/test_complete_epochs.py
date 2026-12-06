@@ -10,7 +10,10 @@ k * H + L - 1. Before, NEURAL also made a final epoch padded with NaN
 (ceil((N - (L - H)) / H) epochs; the unused copy
 preprocessing_EEG.overlap_epochs keeps that rule). A recording shorter than
 one epoch raises ValueError when an epoch-based feature is requested; IBI
-features (whole recording) and an empty request still work.
+features (whole recording) and an empty request still work. Since step 6b the
+IBI features need 64 Hz with the default missing-data rule (the bundled burst
+detector): at other rates they raise that first (RATE_ERROR), and with the
+original rule they work as before.
 
 Checked at the defaults (16 s with 75 % overlap, those of the reference
 package since 3d; the settings are not passed) and at the original NEURAL's
@@ -31,6 +34,8 @@ from NEURAL_py_EEG import IBI_features, NEURAL_parameters, generate_all_features
 LABELS = ["C3_O1", "C4_O2"]
 # (EPOCH_LENGTH in seconds, EPOCH_OVERLAP in percent)
 DEFAULT, ORIGINAL = (16, 75), (64, 50)
+# The IBI features at a rate other than 64 Hz with the default missing-data rule (step 6b)
+RATE_ERROR = r"^IBI burst detection requires EEG sampled at exactly 64 Hz"
 
 
 @pytest.fixture(params=[DEFAULT, ORIGINAL], ids=["16 s 75 %", "64 s 50 %"])
@@ -64,10 +69,16 @@ def settings(epochs):
     return params
 
 
-def run(N, Fs, feat_set, epochs=DEFAULT):
+def run(N, Fs, feat_set, epochs=DEFAULT, **changes):
+    """generate_all_features with the epochs and other changed settings
+    (changes, e.g. MISSING_DATA_RULE='original')."""
+    params = settings(epochs)
+    if changes:
+        params = params or NEURAL_parameters.NEURAL_parameters()
+        params.update(changes)
     with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
         warnings.simplefilter("ignore")
-        return generate_all_features.generate_all_features(data(N, Fs), feat_set=feat_set, params=settings(epochs))
+        return generate_all_features.generate_all_features(data(N, Fs), feat_set=feat_set, params=params)
 
 
 def test_default_epochs():
@@ -110,7 +121,12 @@ def test_default_epochs_are_the_reference_package_s(Fs, N, L, starts):
                      lambda: run(N, Fs, ["spectral_power"])):
             with pytest.raises(ValueError, match="shorter than one analysis epoch"):
                 call()
-        assert run(N, Fs, ["IBI_burst_number"])[3].shape == (0, 1)
+        if Fs == 64:
+            assert run(N, Fs, ["IBI_burst_number"])[3].shape == (0, 1)
+        else:  # the bundled burst detector needs 64 Hz (step 6b); the original rule's IBI as before
+            with pytest.raises(ValueError, match=RATE_ERROR):
+                run(N, Fs, ["IBI_burst_number"])
+            assert run(N, Fs, ["IBI_burst_number"], MISSING_DATA_RULE="original")[3].shape == (0, 1)
         return
     found = generate_all_features.overlap_epochs(x, Fs, length, overlap)
     count = starts if isinstance(starts, int) else len(starts)
@@ -210,9 +226,16 @@ def test_every_epoch_based_feature_needs_one_epoch(feature, epochs):
 @pytest.mark.parametrize("feat_set", [["IBI_burst_number"], []], ids=["IBI only", "empty"])
 def test_requests_without_epoch_features_still_work(Fs, feat_set, epochs):
     """At every edge length, including one sample short of an epoch: no
-    epoch rows, no error."""
+    epoch rows, no error. IBI at a rate other than 64 Hz: the rate error with
+    the default rule (step 6b), and as before with the original rule."""
     for N, expected in edge_lengths(Fs, epochs):
-        per_epochs, names, feat_st, median_ch, median_all = run(N, Fs, feat_set, epochs)
+        if feat_set and Fs != 64:
+            with pytest.raises(ValueError, match=RATE_ERROR):
+                run(N, Fs, feat_set, epochs)
+            out = run(N, Fs, feat_set, epochs, MISSING_DATA_RULE="original", EPOCH_IGNORE_PRC_NANS=50)
+        else:
+            out = run(N, Fs, feat_set, epochs)
+        per_epochs, names, feat_st, median_ch, median_all = out
         assert median_ch.shape[0] == (expected or 0), (Fs, N)
         assert median_all.shape == (1, len(names))
 

@@ -292,11 +292,21 @@ def test_both_rEEG_window_settings_or_neither(length, overlap):
 @pytest.mark.parametrize("rate, rows_of_128_s", [(64, 29), (63.93, 28)])  # (8183 - 1022) // 256 + 1 = 28
 def test_minimum_recording_length_at_the_defaults(rate, rows_of_128_s, feat_set, seconds, message, rows, columns):
     """16 s without rEEG features, 128 s with them (and so for a default
-    call): floor(seconds * rate) samples work, one sample less raises."""
+    call): floor(seconds * rate) samples work, one sample less raises. A
+    default call at 63.93 Hz raises the bundled burst detector's 64 Hz error
+    first (its IBI features, step 6b); with the original missing-data rule as
+    before."""
     n = int(seconds * rate)
+    params = None
+    if feat_set is None and rate != 64:
+        for samples in (n - 1, n):
+            with pytest.raises(ValueError, match="^IBI burst detection requires EEG sampled at exactly 64 Hz"):
+                run(samples, rate, feat_set)
+        params = NEURAL_parameters.NEURAL_parameters()
+        params["MISSING_DATA_RULE"] = "original"
     with pytest.raises(ValueError, match=message):
-        run(n - 1, rate, feat_set)
-    per_epochs, names, feat_st, median_ch, median_all = run(n, rate, feat_set)
+        run(n - 1, rate, feat_set, params)
+    per_epochs, names, feat_st, median_ch, median_all = run(n, rate, feat_set, params)
     assert median_ch.shape == (rows or rows_of_128_s, columns) and len(names) == columns
 
 

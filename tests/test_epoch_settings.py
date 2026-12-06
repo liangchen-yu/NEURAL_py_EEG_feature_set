@@ -119,10 +119,19 @@ def test_the_epoch_functions_check_them_too(key, value, no_work):
 
 @pytest.mark.parametrize("length, rate", [(0.031, 64), (1e-9, 64), (1e-9, 256), (0.0312, 63.93), (0.007, 256)])
 def test_an_epoch_must_span_two_samples(length, rate, no_work):
+    """At a rate other than 64 Hz a request with an IBI feature (a default
+    call too) raises the bundled burst detector's 64 Hz error first (step 6b,
+    as the reference package checks the rate first); with the original
+    missing-data rule this error, as for the other requests."""
     for feat_set in REQUESTS:
+        ibi = feat_set is None or any(f.startswith("IBI") for f in feat_set)
+        if ibi and rate != 64:
+            with pytest.raises(ValueError, match="^IBI burst detection requires EEG sampled at exactly 64 Hz"):
+                run(feat_set, change(EPOCH_LENGTH=length), rate=rate)
         with pytest.raises(ValueError, match=r"^params\['EPOCH_LENGTH'\] must span at least two samples; got %r, %g "
                                              r"samples at %g Hz$" % (length, length * rate, rate)):
-            run(feat_set, change(EPOCH_LENGTH=length), rate=rate)
+            run(feat_set, change(EPOCH_LENGTH=length, **({"MISSING_DATA_RULE": "original"} if ibi and rate != 64
+                                                         else {})), rate=rate)
     assert no_work == []
 
 

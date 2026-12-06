@@ -21,11 +21,12 @@ of every change are in the table and sections below.
   flat channels and zero power, channel selection and pair labels (step c, section 14); the
   settings checked before computing with either missing-data rule, error messages that name what
   failed, and two parity fixes for nondefault windows (step d, section 15); your burst detector and
-  IBI summaries, bundled with the author's permission (25 Nov) and not used yet (step 6a,
-  section 16).
-- Remaining: the IBI features through the bundled detector (step 6b) and the retired step-6 test
-  scaffolding (6c); and the open items of section 15 (among them the validation of the input, an
-  infinite sample, at the entry points).
+  IBI summaries, bundled with the author's permission (25 Nov) (step 6a, section 16), and the IBI
+  features computed with them by default, at 64 Hz (step 6b, section 17). All 170 comparisons with
+  your package pass.
+- Remaining: the open items of section 15 (among them the validation of the input, an infinite
+  sample, at the entry points, and the removal of the now unused expected-failure mechanisms of
+  the tests, 6c).
 
 **2. Changes so far.** "Definitions" is the reference package's `docs/definitions.md`.
 Effects are on the fork's two synthetic 300 s test recordings unless stated.
@@ -48,10 +49,11 @@ Effects are on the fork's two synthetic 300 s test recordings unless stated.
 | Flat channels and zero power: NaN where your denominator is 0; your channel-name checks for `channel_names`; your `infer_channel_pairs` for the pairs, also with the fork's `_` labels | `_numeric.py`, `spectral.py`, `fractal.py`, `connectivity.py`, `extraction.py` | none without a flat channel or zero power, and none with the fork's montage labels. A flat channel: relative power, flatness, entropy and edge frequency NaN (were 0, infinity, -0 and 0 Hz), and no warnings. `channel_names` works (it always failed). Labels in lower case, 9/10 and two-digit numbers now pair |
 | Settings that fail in the calculation rejected before any epoch, with either missing-data rule; error messages that name the failure; `spectral_diff` with one window; rEEG's Hamming end weights | `config.py` (its checks), `spectral.py`, `reeg.py`, `connectivity.py` | none at the defaults. A setting that failed in the calculation now raises `ValueError` naming it before any epoch; no coherence threshold (`''`, your `'none'`) works (it failed wherever a coherence was computed); with a nondefault single window per epoch `spectral_diff` is NaN without a warning, and a nondefault `'hamm'` range window of an odd length gives your rEEG values |
 | Your burst detector and IBI summaries bundled, not used yet (6a) | `ibi.py`, `_detector.py`, `_detector_filters.py`, `_detector_parameters.py`, `_numeric.py`, `fractal.py` and the two stored-filter resources; Definitions, "Burst detector and IBI conventions" | none: `generate_all_features` does not call it yet (step 6b) |
+| The IBI features with your bundled detector and summaries: each channel's whole recording classified once, the median over the channels of the finite values; 64 Hz required (6b) | `extraction.py` 389-405, `ibi.py`, `_detector.py`; Definitions, "Burst detector and IBI conventions" | the four IBI summaries are numbers at 64 Hz (were NaN: the separate detector was missing); (0, 0, 100, 1) on both 64 Hz inputs, as yours. At other rates a request with an IBI feature, a default call included, raises `ValueError` |
 
 **3. Where the fork matches now.**
 
-At the defaults, 19 of the 23 features agree with yours on the tested recordings (all but IBI).
+At the defaults, all 23 features agree with yours on the tested recordings (IBI since step 6b).
 These are synthetic, with the channel pairs the fork finds given to your package explicitly;
 since step 5 they include the stored input with missing samples. The accuracies below are the
 largest differences on these inputs; the tests allow 1e-9 relative plus 1e-12 absolute.
@@ -81,11 +83,15 @@ largest differences on these inputs; the tests allow 1e-9 relative plus 1e-12 ab
   without a threshold (`''` here, `'none'` in yours) to 3.3e-16 on 15 epochs; `spectral_diff` with
   one or two windows per epoch; rEEG range traces with `'hamm'`, `'hann'`, `'rect'` and `'bart'`
   windows of 2 to 128 samples (18 traces, to 1e-12 relative).
+- The four IBI features, at 64 Hz: your detector and summaries, bundled with the numerical code
+  unchanged (6a), agree with your package bit for bit on ten synthetic 64 Hz recordings (section
+  16). Through `generate_all_features` (6b) each channel's whole recording is classified once and
+  the summary is the median over the channels of the finite values, as in your `extract_features`;
+  with one channel of bursts beside flat or empty ones, the summaries are your frozen values for
+  that channel (section 17).
 
-Of 170 stored comparisons with your package at its defaults, 162 pass; the other 8, the IBI
-summaries, wait for step 6b. Called directly, the bundled detector (step 6a) already gives your
-per-channel IBI values of those two 64 Hz inputs (64 values), and agrees with your package bit for
-bit on synthetic 64 Hz recordings (section 16).
+All 170 stored comparisons with your package at its defaults pass, the 8 IBI summaries since step
+6b; none is an expected failure.
 
 **4. Decided and open.**
 
@@ -95,7 +101,8 @@ Decided with you (25 Nov):
 - Its default settings are adopted.
 - The order-21 filter with the Tukey taper is adopted (step 4, done: section 12).
 - The burst detector is bundled (step 6): bundled with the author's permission (25 Nov), under
-  BSD 3-Clause, credited to you (6a, done: section 16).
+  BSD 3-Clause, credited to you (6a, done: section 16), and used for the IBI features at the
+  defaults (6b, done: section 17).
 
 Please confirm (open):
 
@@ -119,8 +126,12 @@ Please confirm (open):
   still apply.
 - Referential check: skipping it will be possible both as a NEURAL_py parameter and as
   an app setting.
-- IBI: the burst detector is bundled with its numerical code unchanged (6a); the IBI features will
-  follow your code from step 6b.
+- IBI (sections 16 and 17): the burst detector is bundled with its numerical code unchanged (6a),
+  and the IBI features follow your code at the defaults (6b). They come with
+  `MISSING_DATA_RULE = 'reference'`, not with a setting of their own; with `'original'` the old
+  path stays (`main_IBI`, which needs the separate detector). They need exactly 64 Hz, as yours: at
+  another rate a request with an IBI feature, a default call included, raises `ValueError` before
+  anything is computed; the fork's preprocessing resamples to 64 Hz by default.
 - Hops: one setting, `HOP_RULE`, selects your hop formulas and window count (default)
   or the original NEURAL's. Where missing samples leave the two channels of a pair
   different lengths, the shorter one counts; since step 5 that happens only with
@@ -158,6 +169,13 @@ Please confirm (open):
 
 - Minimum recording length: 16 s, or 128 s when an rEEG feature is requested (a
   default call requests them).
+- Sampling rate: exactly 64 Hz when an IBI feature is requested (a default call requests all four);
+  any other rate raises `ValueError` before anything is computed. Resample first
+  (`preprocessing_EEG.main_preprocessing`, `Fs_new=64`, the default), or leave IBI out.
+- IBI runtime: the four IBI features at the defaults (plain Python, no Numba) take 3.1 s for 5 min
+  of 8 channels at 64 Hz and 38.6 s for 60 min, about 4.8 s per channel-hour; one IBI feature takes
+  as long as four. A default call takes about 1.44 times as long as the 19 other features alone
+  (7.2 s and 88 s in the same runs). With Numba the detector is about 4 times as fast (section 17).
 - Runtime: measured at the defaults after step 5, 2.7 times (5 min) and 2.6 times (60 min) that
   of the original settings, for the 19 features without IBI (after step 4: 2.8 and 2.6; after
   step d: 2.7 and 2.5, section 15; about 2.5 to 2.9 times overall, depending on recording length
@@ -181,9 +199,10 @@ Please confirm (open):
 - A default call gives 59 columns, in the per-epoch table and in the summary: the same
   59 feature and band combinations as your default summary. The original NEURAL gives 98
   in its per-epoch table, which drops the 4 IBI columns, and 102 in its summary.
-- At 1024.25 Hz and above, the four windowed spectral features, BSI, coherence and a
-  default call need a longer FFT: set the spectral and the connectivity `n_fft`, as in your
-  package.
+- At 1024.25 Hz and above, the four windowed spectral features, BSI and coherence need a longer
+  FFT: set the spectral and the connectivity `n_fft`, as in your package. This is for requests
+  without the IBI features: a default call, or any request with an IBI feature, needs exactly
+  64 Hz (the sampling-rate point above).
 
 **6. Release.** Before step 5, gaps in single channels could make connectivity, and so a default
 call, fail (coherence from one missing sample at 64 Hz). With your rules, the default since 5b,
@@ -192,8 +211,10 @@ Our own plan: the app that uses the fork moves to this branch only after step 5 
 end-to-end test (synthetic EDF -> app -> feature CSV) passes in its CI. Flat channels, channel
 selection and the pair labels are fixed in step c (section 14; with `MISSING_DATA_RULE =
 'original'` flat channels and pairs as before). The settings are checked at the entry points since
-step d (section 15). Step 6a changes no output: the bundled burst detector is not used yet
-(section 16). For direct use of the library, one caveat stays documented until it is fixed:
+step d (section 15). Step 6a changes no output (section 16); step 6b computes the IBI features with
+the bundled detector at the defaults, at 64 Hz only (section 17). The committed app does not
+request IBI, and its EDF upload resamples to 64 Hz; when it enables IBI, it should request the four
+features in one call. For direct use of the library, one caveat stays documented until it is fixed:
 the validation of the input at the entry points (an infinite sample gives NaN spectral and FD
 epochs, and an error in the features that filter).
 
@@ -217,6 +238,7 @@ epochs, and an error in the features that filter).
 | 14 | Flat channels and zero power, `channel_names` and pair labels (step c, the audit's items 6 and 7). **Default values change on recordings with a flat channel or zero power, and for labels that now pair differently** | A zero denominator gave 0 (relative power, also of a constant channel), infinity (flatness; Katz FD; coherence where the product of the spectra underflows), -0 or, for a band of one bin, -infinity (entropy), 0 Hz (edge frequency), or NaN with numpy's or scipy's warnings (`spectral_diff`, Higuchi FD, BSI, correlation). `channel_names` failed for any list (pandas `KeyError`) or array. Pairs by `channel_hemisphere_pairs`: case-sensitive on the right side, digits read one by one (11 -> 22), other separators accepted, `ValueError` for a label with odd and even numbers (F10, C3-C4) | With `MISSING_DATA_RULE = 'reference'` (the default): NaN where the reference package's denominator is 0, without warnings (`NEURAL_parameters.undefined_as_nan`; `fd_higuchi` and `fd_katz` called directly unchanged); the pairs of `connectivity_features.infer_channel_pairs`, the reference package's rules, also with `_`. The correlation by the reference package's formula, without warnings. With either rule, `generate_all_features.select_channels`: the named channels, in the recording's order; `ValueError` for one string, a name that is not a nonempty string, a name twice without case, a name that is not the label of exactly one channel. `'original'`: every output as before | `_numeric.py` 62-65 (`divide`); `spectral.py` 141, 147, 153, 165, 190-191; `fractal.py` 46, 59; `amplitude.py` 28-36; `reeg.py` 72, 75; `connectivity.py` 13-38, 48-50, 71-76, 204-209; `extraction.py` 109-116 | (a) Five recordings with flat channels: all 270 comparisons with the reference package agree, without warnings (before, 42 differed and 8 features warned). (b) 26 sets of labels: the reference package's pairs, except the 7 sets with `_` (deliberate). (c) With the original settings every output, error, warning and printed text identical to 5b (18 recordings, 362 calls and 4,510 direct calls); at the defaults only the flat and relabelled recordings change, and since the review `connectivity_corr` by rounding (at most 3.3e-16). (d) 35 planted faults each fail named tests. (e) Suite: 4,727 passed, 8 strict expected failures (IBI); 162 of the 170 fixture comparisons pass. New `tests/test_flat_channels.py` and `tests/test_channel_labels.py` (5 tests each) |
 | 15 | Settings checks before computing with either missing-data rule, error messages that name the failure, and two parity fixes for nondefault windows (step d: the audit's settings validation and the step-d1 list of section 13; `spectral_diff` with one window; rEEG's Hamming end weights). **No output changes at the defaults or with the original settings** | 5a checked the bands, window names, `SEF` and rEEG's log-scale switch, with `'reference'` only; the methods, `qmax`, the coherence threshold, `FILTER_REPLACE_ARTEFACTS`, the original filter's amplitude band layout and the windows with `HOP_RULE = 'original'` failed in the calculation (mostly as "Feature function not found"), or gave NaN on missing samples. `coherence_zero_level = ''` failed wherever a coherence was computed (NaN where none was: no band with an FFT bin, no pair). Every error of a feature's calculation read "Feature function not found". With one spectral window per epoch `spectral_diff` warned "Mean of empty slice"; the reference hop branch halved a `'hamm'` range window's end weights for 2 and 3 samples | `utils.check_calculation_settings` (with `'reference'` inside `check_feature_settings`, with `'original'` through `check_original_rule_settings`): each of these settings rejected before any epoch, with a `ValueError` naming it and the values it accepts, exactly where the calculation raises on a recording that exercises it (a valid hemisphere pair, non-flat signal), and then whatever the data (also with no pair or flat channels), except `'surr'`, rejected whatever the recording (it never produced a value: an `IndexError` wherever a surrogate threshold was computed, else NaN); `''` no threshold; `coherence_zero_alpha` a single real number. `ValueError("Feature <name> failed: <error type>: <message>")` raised from the error (`utils.feature_error`), also for an empty message. With `'reference'`: `spectral_diff` NaN without a warning for fewer than two windows; with `HOP_RULE = 'reference'`, the end weights of a `'hamm'` rEEG range window halved for an odd number of samples (ordinary epochs unchanged) | `config.py` (the configuration's checks); `connectivity.py` 64-65, 88-125 (`'none'`); `spectral.py` 173-195; `reeg.py` 19-27 | With step c: at the defaults identical (385,791 values; outputs, errors, warnings, printed text); with the original settings every output identical (74,816 values), 38 of the 57 errors with the new message, same type and cause. Of 1,624 runs with the settings checked since step d, 480 change: an earlier `ValueError` naming the setting (440), the new message (24), `''` computing (8), `spectral_diff` with one window NaN without the warning (8). With the reference package: `''` and `'none'` to 3.3e-16 (15 epochs); `spectral_diff` with one and two windows; 18 range traces to 1e-12 relative. Parity on 1,746 cases (262 settings), on a recording that exercises each setting (a valid hemisphere pair, non-flat signal), with every settings check bypassed in the calculation; the d1 list is empty. 62 planted faults each fail named tests. Suite: 5,734 passed, 8 strict expected failures (IBI); 162 of the 170 fixture comparisons pass |
 | 16 | The reference package's burst detector and IBI summaries bundled, private, not used yet (step 6a), bundled with the author's permission (25 Nov). **No output changes** | `IBI_features.main_IBI` needs the separate py_burst_detector package at a placeholder path; without it it prints that the detector is missing and every IBI feature is NaN (the 8 IBI comparisons are strict expected failures). No `NOTICE`, no `licenses/` | `src/NEURAL_py_EEG/_burst_detector/`: `detect_bursts` (64 Hz only) and `compute_ibi_features` of 0.6.1 with their stored filters (`_resources/detector_filters.json`, `_resources/ellip_filters.npz`, byte for byte, package data read with `importlib.resources`); numerical code unchanged, only imports and packaging adapted; Numba optional (same results without it). The BSD 3-Clause notice (`Copyright (c) 2019, John M. O'Toole, University College Cork`) in each module's header, `licenses/burst-detector.txt`, `NOTICE` (both licence files of the distribution) and the README; `.gitattributes` keeps the JSON's bytes. `generate_all_features`, `IBI_features` and the settings unchanged (step 6b) | "Burst detector and IBI conventions"; the 25 Nov decision to bundle the detector | Bit for bit with the reference package (with and without Numba) on ten synthetic 64 Hz recordings, 90 summaries and 52 calls with their errors; in this environment (NumPy 2.5.4) the same annotations and summaries, scores within 1.4e-14. The frozen per-channel IBI values of the two 64 Hz scoreboard inputs (64 values), called directly. Wheel, sdist and wheel from the sdist installed outside the repository and checked. New `tests/test_burst_detector.py` (7 tests); planted faults (section 16). Scoreboard 162 of 170 and 8 strict expected failures, as before; defaults and `original_settings()` identical to HEAD |
+| 17 | The IBI features through the bundled burst detector (step 6b), with `MISSING_DATA_RULE = 'reference'`; no new setting. **Default IBI values change; at a rate other than 64 Hz a request with an IBI feature, a default call included, raises `ValueError`** | `IBI_features.main_IBI`, once per channel and feature, needs the separate py_burst_detector at a placeholder path; without it (always, at the placeholder) it prints that the detector is missing and every IBI feature is NaN, at any rate. Its arithmetic, given annotations: runs one sample short, NaN ending a run and counted in the burst percentage's denominator, an all-missing channel 0 | With `'reference'` (the default): `IBI_features.check_detector_rate` and `check_detector_samples`, before anything is computed when an IBI feature is requested: exactly 64 Hz (the reference package's message, then what to do) and no infinite sample (the channel named); then `IBI_features.bundled_IBI` once per channel and call (`detect_bursts`, then `compute_ibi_features` for the requested IBI features), and the median over the channels of the finite values. Runs counted in full, NaN left out, intervals of at least a quarter second, Hazen percentiles, an all-missing or flat channel NaN, no eligible interval 0. Names and positions of the IBI columns unchanged; nothing in `feats_per_epochs`; `feats_median_ch`'s IBI columns NaN. `'original'` (`original_settings()`): `main_IBI` as before. The step-6 expected failures retired: `DONE` includes `"6"`, the mismatch file has no comparison | `extraction.py` 389-405 (each channel's detection and summary, then the median of the finite values), `_resolve_config_and_rate` (the rate checked first); `ibi.py`; Definitions, "Burst detector and IBI conventions"; the step-6 plan's section 6 (the existing rule as the switch) | Scoreboard 170 of 170, no expected failure. Against HEAD on 14 synthetic recordings: at the defaults 120 of 369 calls change, only in the IBI summaries, the printed message and, at 256 Hz, the rate error; with `original_settings()` all 369 calls, and 40 with a stand-in external detector, identical (outputs, printed text, warnings). New tests in `tests/test_burst_detector.py` (4; 11 in all); 15 tests in 5 files check the 64 Hz error at the defaults and their old result with the original rule. Planted faults (section 17) |
 
 ## 1. Removal of 7 features
 
@@ -2909,13 +2931,20 @@ instead of 8; third review); now they are identical to step c's.
 8. Runtime (point 4): at the defaults the fork takes about 2.5 to 2.9 times as long as at the
    original settings, depending on recording length and machine: here, after step d, 2.7 times for
    5 min (median of 7) and 2.5 times for 60 min (median of 4), the 19 features without IBI (after
-   step 5: 2.7 and 2.6; point 5, section 13). Is that acceptable?
-9. The test suite's duration: 592 s for 5,742 tests, 235 s of it in `tests/test_missing_data.py`.
+   step 5: 2.7 and 2.6; point 5, section 13). Is that acceptable? The IBI features add 3.1 s for 5 min and
+   38.6 s for 60 min of 8 channels (plain Python), so a default call takes about 1.44 times as long
+   as the 19 others alone (section 17).
+9. The test suite's duration: 656 s for 5,753 tests after step 6b (592 s for 5,742 after step d,
+   235 s of it in `tests/test_missing_data.py`).
    Proposed, not implemented: running it in parallel (pytest-xdist), and one calculation per parity
    setting for all of a group's features, with single calls only where it fails; every settings
    key and planted fault kept.
-10. Step 6: the IBI features through the bundled burst detector (6b) and the retired step-6 test
-    scaffolding (6c); the detector itself is bundled (6a, section 16). A wheel and sdist check in
+10. Step 6 is done (6a and 6b, sections 16 and 17). Two parts are left. The expected-failure
+    mechanisms of `tests/test_neural_eeg_features_defaults.py` (`EXPECTED_MISMATCHES`,
+    `EXPECTED_FAILURES_PER_CHANGE`, the mismatch file with its loader and writer, the strict
+    expected-failure marks) are unused since 6b, and kept, tested with entries planted in memory;
+    removing them is the plan's optional 6c (`tests/test_missing_data.py` reads the empty registry;
+    the manifest, the provenance checks and the comparisons would stay). A wheel and sdist check in
     CI (built, installed outside the checkout, the resources read) is not added yet: done once
     by hand for 6a (section 16).
 11. An empty connectivity band list (`params['connectivity']['freq_bands'] = []`):
@@ -2923,6 +2952,9 @@ instead of 8; third review); now they are identical to step c's.
     raises `ValueError`, but a direct call with one channel returns NaN with the reference rule
     (that shortcut returns before the bands are read, and its check has no band to reject). As
     before step d (5a's shortcut checks). Found in a later review of step d; not changed.
+12. Per-channel IBI values (step 6b, section 17): computed for the summary and not returned, as
+    before (the IBI columns of `feats_median_ch` are NaN). The app would need a return path for
+    them only if it shows IBI per channel (the step-6 plan's open question).
 
 ## 16. The burst detector bundled (step 6a)
 
@@ -3036,8 +3068,9 @@ would otherwise give the JSON `\r\n` line endings and another SHA-256.
   last four); `test_detector_uses_the_stored_filters_with_matlab_padding` (odd padding and both
   state scalings against SciPy on unequal nonzero ends; detection with SciPy's filter design,
   initial states and `filtfilt` made to fail); `test_bundled_detector_gives_the_frozen_reference_values`
-  (two recordings' annotations run by run, summaries and 15 sampled scores within 1e-9 relative
-  plus 1e-12, frozen from the reference package with Numba; the input unchanged; flat, all-NaN and
+  (two recordings' annotations run by run, exactly, their summaries to 1e-15 relative, and 15
+  sampled scores within 1e-7 relative plus 1e-9 since 6b (1e-9 plus 1e-12 before; "Scores across
+  platforms", below), frozen from the reference package with Numba; the input unchanged; flat, all-NaN and
   short inputs all NaN; the 9 hand-made annotations with each requested subset; the scoreboard's
   per-channel values); `test_detector_post_processing_on_chosen_scores` (the duration minimums at
   71 and 58 samples and one below; on scores of +5 and -5 set through the feature traces: the
@@ -3124,6 +3157,231 @@ would otherwise give the JSON `\r\n` line endings and another SHA-256.
   the 5,734 of step d and the 7 new tests. The scoreboard is 162 of 170, as before. The reference
   package's folder was unchanged afterwards.
 
+**Scores across platforms (fixed in 6b).** After the 6a push, CI on ubuntu-latest (NumPy 2.5.3,
+SciPy 1.18.1) failed `test_bundled_detector_gives_the_frozen_reference_values`: 5 of the 15 frozen
+scores of the recording with bursts and a gap differed by up to 3.7e-9 relative (2.7e-8 absolute;
+for example -18.972505643889733 against -18.972505618757555), above the 1e-9 the test allowed. The
+annotations, runs and summaries matched; both Windows jobs passed. The scores were frozen on
+Windows, and Linux's maths libraries round the last digits differently; the detector's filters and
+features amplify that. Since 6b the raw scores, and only they, are compared within 1e-7 relative plus
+1e-9 (`SCORE_RTOL`, `SCORE_ATOL` in the test), and the test first checks that every frozen score is
+farther from 0 than that tolerance (the smallest is 1.84), so no difference it allows could turn a
+burst into an interval or back (a burst is a score of at least 0). The annotations and runs are
+still compared exactly and the summaries to 1e-15 relative; nothing was frozen again, and the
+bundled code is unchanged. Checked in memory: the Linux value passes (the old tolerance rejects
+it); every score scaled by 1 ± 3.7e-9 or 1 + 9e-8 passes; scaled by 1 + 2e-7 or 1 + 1e-6, or one
+score's sign flipped, fails; a frozen score of 1e-10 fails the check against 0. No other test
+compares a detector score with a value frozen on another machine: the other float comparisons are
+between values computed in the same run (the state equation, `filtfilt` against SciPy, scores set
+through the feature traces, repeated calls, the reference package bit for bit), or of summaries of
+integer run lengths, which are the same on every platform.
+
+## 17. The IBI features through the bundled detector (step 6b)
+
+With `MISSING_DATA_RULE = 'reference'`, the default, `generate_all_features` computes the four IBI
+features with the burst detector and IBI summaries bundled in step 6a (section 16), as the reference
+package's `extract_features` does (`extraction.py` 389-405). Each channel's whole recording is
+classified once (`detect_bursts`), every requested IBI feature is summarised from its annotations
+(`compute_ibi_features`), and the summary is the median over the channels of the finite values.
+With `'original'` (`original_settings()`), `IBI_features.main_IBI` is called as before. **Default
+IBI values change**: at 64 Hz they are numbers (before: NaN and a printed message, as the separate
+detector is never at its placeholder path). At any other rate, a request with an IBI feature, a
+default call included, raises `ValueError` before anything is computed. All 170 comparisons with
+the reference package pass, none an expected failure.
+
+**The switch.** No new setting: `MISSING_DATA_RULE` selects the IBI path, as the step-6 plan
+recommends (its section 6). The setting is read where the IBI features are computed and already
+chooses their median (`median_over`). `original_settings()` passes `'original'`, so the old path
+stays without a change there. A new required key would make every complete `params` dictionary
+written before it fail `check_parameters`. The cost is a coupling: the original missing-data rule
+also selects the old IBI path, and the reference rule the bundled detector. It is documented next
+to the setting (`NEURAL_parameters.py`), in the docstrings of `generate_all_features` and
+`IBI_features`, and in the README. The settings, their checks and their coverage test are
+unchanged.
+
+**The reference conventions.** `IBI_features.bundled_IBI(x, Fs, feat_names)` calls the bundled
+code, unchanged. `main_IBI` never reached its own arithmetic at the defaults (no detector at the
+placeholder path). Given annotations, the two differ as follows (the step-6 plan's section 3; the
+tests use the same cases):
+
+| | `main_IBI` (`'original'`) | Bundled (`'reference'`) |
+| --- | --- | --- |
+| Run lengths | one sample short (`utils.len_cont_zeros`): a run of N samples is (N - 1) / Fs s | N / Fs s |
+| Missing annotations (NaN; the bundled detector also gives NaN for the first and last second) | end a run; in the burst percentage's denominator, as not burst | left out before runs are counted, so a gap joins the runs on either side; not in the denominator |
+| Shortest inter-burst interval | Fs / 4 samples, on the one-short length (16 samples at 64 Hz are dropped) | a quarter second (16 samples at 64 Hz are kept) |
+| No annotation (a channel all missing, flat or shorter than 2 s) | 0 for all four | NaN for all four |
+| Annotations, no eligible interval | 0 for both lengths | the same |
+| Percentiles (95th, 50th) | midpoint positions (`mat_percentile`) | Hazen: the same positions |
+| Detector calls | one per channel and feature | one per channel and call, whatever IBI features are requested |
+
+The per-channel values stay inside the call, as before: the summary (`feat_st`, `feats_median_all`)
+is the median over the channels of the finite values (`median_over`, as for the other features with
+the reference rule), so an all-missing or flat channel is left out of it.
+
+**64 Hz.** The bundled detector was trained at 64 Hz and accepts no other rate (its
+`validate_detector_rate`). `generate_all_features` does not resample, and never has. The fork's
+preprocessing does (`preprocessing_EEG.main_preprocessing`, `Fs_new=64` by default, low-pass
+filtered first), and the app's EDF upload calls it with 64 Hz. So, with the reference rule and an IBI
+feature requested (a default call requests all four), `IBI_features.check_detector_rate` checks the
+rate after the settings, the channel selection and the feature names, and before the epoch settings
+and anything computed, as the reference package checks the rate first. The message begins with the
+reference package's and says what to do:
+
+```text
+ValueError: IBI burst detection requires EEG sampled at exactly 64 Hz (got 256 Hz): the IBI
+features (IBI_length_max, IBI_length_median, IBI_burst_prc, IBI_burst_number) use the bundled burst
+detector of neural_eeg_features 0.6.1 (params['MISSING_DATA_RULE'] = 'reference'), which was
+trained at 64 Hz. Resample the recording to 64 Hz first (preprocessing_EEG.main_preprocessing,
+Fs_new=64), or leave the IBI features out
+```
+
+- The rate is checked as given: 64 as a Python or NumPy number, or a zero-dimensional array, is
+  accepted (an array is read as its number, as elsewhere), and the next double above 64 is not
+  rounded to 64. An invalid rate (0, negative, NaN, infinite, `True`) raises the reference
+  package's "sampling_rate must be a positive finite number".
+- An infinite sample in any selected channel raises `ValueError` naming it, with the same timing
+  (`IBI_features.check_detector_samples`): "Channel 'Cz_C3': infinity is not a valid EEG sample;
+  use NaN for missing values (the burst detector of the IBI features)". The bundled detector
+  rejects infinity too, but only when the IBI features are reached, after the features requested
+  before them (all 19 others in a default call).
+- Requests without an IBI feature, and every request with the original rule, keep the old path at
+  any rate, as before.
+
+**Outputs.** The IBI columns keep their names (`IBI_length_max__05_30`, ...) and their places in
+`feats_median_ch` and `feats_median_all`, and `feat_st` its keys. As before, the IBI features use
+the whole recording: their summary is in `feat_st` and `feats_median_all`, their columns of
+`feats_median_ch` stay NaN, and they add nothing to `feats_per_epochs` (an IBI-only call returns no
+epoch rows). The per-channel IBI values are not returned (the step-6 plan's open question for the
+app).
+
+**What a caller sees.** For direct use of the library:
+
+- At 64 Hz, at the defaults: the four IBI summaries are numbers, and the detector-missing message
+  is no longer printed. Every other output is unchanged.
+- At any other rate, at the defaults: a default call, or any request with an IBI feature, raises the
+  `ValueError` above (before: the other features were computed, IBI was NaN, and the message was
+  printed). Resample to 64 Hz, leave IBI out (`feat_set`), or pass the original rule.
+- With an IBI feature requested at a rate other than 64 Hz, the rate error now comes before the
+  errors of the epoch settings, of rEEG's minimum length and of the spectral `n_fft` (15 tests pin
+  this, below).
+
+The committed app sees no change. It never requests IBI (unavailable in its catalogue), it calls
+`generate_all_features` once per feature with an explicit `feat_set`, and its EDF upload resamples
+to 64 Hz. When it enables IBI, it should request the IBI features together in one call: each call
+classifies every channel once, so four separate calls take four times as long. A rate error is a
+`ValueError` (400 in the app).
+
+**Tests.**
+
+- `tests/test_neural_eeg_features_defaults.py`: `"6"` in `DONE`; `EXPECTED_MISMATCHES` and
+  `EXPECTED_FAILURES_PER_CHANGE` empty; `tests/neural_eeg_features_mismatch_values.json` without
+  comparison lines (`"comparisons": []`; its description and tolerance kept). The mechanisms stay,
+  tested as in 5b: mismatches planted in memory, and `test_expected_failures_are_the_frozen_ones`,
+  which takes `"6"` out of `DONE` in memory and checks that exactly the 8 IBI summaries would then
+  be strict expected failures, naming step 6. 190 tests (170 comparisons, 20 of the harness), all
+  passing. Removing the mechanisms (the plan's 6c) is an open item.
+- `tests/test_burst_detector.py`, 4 new tests (11 in all):
+  - `test_generate_all_features_summarises_each_channel_then_takes_the_median`: a stand-in for
+    `detect_bursts` gives each of 5 channels a chosen annotation (a run of 17 zeros, NaN inside an
+    interval, the Hazen run lengths, all missing, all burst). It checks one detection per channel
+    for all four features, one summary per channel with the requested set, the median of the
+    finite values (computed by hand), the columns and tables, subsets of the features,
+    `channel_names` (2 of 5 channels: only those detected, in the recording's order), and no
+    detection without an IBI feature.
+  - `test_generate_all_features_gives_the_reference_values`: through `generate_all_features`, the
+    reference package's frozen summaries (section 16) of two synthetic channels, each beside
+    channels without annotations, which the median leaves out: bursts with a gap, with a zero and
+    an all-NaN channel; noise with bursts and gaps, with two all-NaN channels.
+  - `test_ibi_needs_64_hz_and_finite_samples_checked_before_any_work`: the message word for word
+    at 256, 63.93 and 128.0 Hz, the next double above 64, NumPy's float32 64.5 and a
+    zero-dimensional 32, for three requests (one IBI feature; two among two other features; a
+    default call); the invalid
+    rates; an infinite sample, named by its channel; nothing computed before any of them (spies);
+    requests without IBI at 256 and 63.93 Hz, and the empty request, unaffected; the original rule
+    at 256 Hz as before; 64 as 64.0, `int16`, `uint8`, `float16`, `float32`, `float64` and two
+    zero-dimensional arrays, all with the same outputs bit for bit.
+  - `test_the_original_rule_keeps_main_ibi`: with `original_settings()`, at 64 and 256 Hz, NaN, the
+    columns and the detector-missing message (20 times: once per channel and feature); with a
+    stand-in external detector at the placeholder path, `main_IBI` called once per feature and
+    channel, with the old arithmetic's values (lengths `(16/64 + 0) / 2`, burst percentage
+    `100 * 2/19`, 2 bursts).
+- 15 tests in 5 files requested IBI at the defaults at a rate other than 64 Hz, expecting another
+  result or error (`test_complete_epochs.py` 7, `test_epoch_count.py` 2, `test_epoch_settings.py` 3,
+  `test_reeg_windows.py` 1, `test_spectral_windows.py` 2). Each now checks the 64 Hz error at the
+  defaults and its old expectation with the original rule; the number of test cases is unchanged.
+
+**Verification.**
+
+- Scoreboard: `tests/test_neural_eeg_features_defaults.py`, 190 passed (170 comparisons, 20 of the
+  harness), no expected failure.
+- Against HEAD (d1cd9fd), on 14 synthetic recordings: the two 64 Hz scoreboard inputs, the step-c
+  sweep's recordings with flat channels, gaps and 16 s, 192 s of noise with bursts and gaps, all at
+  64 Hz, and the 256 Hz input. At 64 Hz each with every IBI request (a default call, each feature
+  alone, all four, two, all four with `spectral_power`, all four with `channel_names`) and every
+  other feature alone; at 256 Hz a default call, `spectral_power`, one IBI feature, all four, and
+  all four with `spectral_power`.
+  - At the defaults 120 of 369 calls change, and only in three ways: the IBI summaries in `feat_st`
+    and `feats_median_all` (at 64 Hz), the detector-missing message (no longer printed), and the 4
+    IBI requests at 256 Hz (now the rate error). `feats_per_epochs`, `feats_median_ch`, the names,
+    every other column and the warnings are identical. The one call with IBI that does not change
+    is the default call on the 16 s recording: it fails as before (shorter than one rEEG window).
+  - With `original_settings()` all 369 calls are identical (outputs, printed text, warnings,
+    errors); so are 40 calls with a stand-in for the external detector at the placeholder path,
+    which reach `main_IBI`'s arithmetic. `NEURAL_parameters()` and `original_settings()` pickle to
+    the same bytes as at HEAD.
+- Warnings as errors, on the 13 recordings of the step-c sweep at 64 Hz, each with a default call,
+  the four IBI features and each alone (78 calls): no warning and nothing printed; the one error is
+  the default call on the 16 s recording, as before. The IBI summaries are (0, 0, 100, 1) on all but
+  two: NaN on the all-zero recording (every channel flat), and (7.55 s, 4.53 s, 64.2 %, 16.5) on the
+  noise with bursts.
+- Planted faults, each in memory (the module's source run again with one change), against the
+  scoreboard, `tests/test_burst_detector.py` and the five files of the 15 changed tests: 11 of 11
+  fail named tests.
+  - The old path (`main_IBI`) with the reference rule: 26 tests, the 8 IBI comparisons, 3 of the 4
+    new tests and the 15 changed tests.
+  - The median over the channels replaced by one summary of all channels' annotations pooled:
+    `test_generate_all_features_summarises_each_channel_then_takes_the_median`. The scoreboard
+    cannot see it: every channel of its two inputs gives (0, 0, 100, 1).
+  - The off-by-one restored in the bundled summaries (`stops - starts - 1`, in memory only): 4
+    tests, the frozen values, the reference package bit for bit (skipped without it), the
+    per-channel median test and the reference values through `generate_all_features`. The scoreboard
+    cannot see this one either.
+  - The bundled path with `original_settings()` too (the rule ignored): 17 tests,
+    `test_the_original_rule_keeps_main_ibi`, the 64 Hz test (the original rule at 256 Hz) and the
+    original-rule halves of the 15 changed tests. `test_regression.py`, `test_params.py` and
+    `test_edge_cases.py`, run with it, do not fail: the stored outputs of the original have no IBI
+    (`tests/neural_outputs.py`), which is why the new test pins the original path directly.
+  - Each channel classified again for every IBI feature: the per-channel test (one detection per
+    channel and call).
+  - All four IBI features summarised whatever is requested: the per-channel test.
+  - No rate check, or the rate checked at the first IBI feature instead of up front: 7 tests each,
+    the 64 Hz test and the 6 changed tests in which an error of the epochs, rEEG or `n_fft` would
+    then come first (where IBI is reached first, the detector's own error has the same beginning).
+  - No infinity check, or a zero-dimensional rate not read as its number: the 64 Hz test.
+  - A strict expected-failure mark restored (`"6"` taken out of `DONE`): the 8 IBI comparisons fail
+    as strict unexpected passes ("[XPASS(strict)] until step 6 (burst detector and IBI features);
+    needs 6"), and so does the harness test that `DONE` holds every change.
+- Runtime of the four IBI features at the defaults, plain Python (no Numba), 8 channels at 64 Hz,
+  on the development machine (5 and 3 runs after a first call; the 19 other features in the same
+  runs, for comparison):
+
+  | Recording | IBI, 4 features | IBI, 1 feature | 19 other features |
+  | --- | ---: | ---: | ---: |
+  | 5 min | 3.1 s | 3.1 s | 7.2 s |
+  | 60 min | 38.6 s | 38.5 s | 88 s |
+
+  - About 4.8 s per channel-hour, as the detector alone in step 6a (4.7 s). One feature takes as
+    long as four: the classification is the cost, and it is done once per call.
+  - A default call takes about 1.44 times as long as the 19 other features alone, at both lengths.
+  - With Numba installed, the detector is about 4 times as fast (section 16); this repository's
+    environments have no Numba.
+- Suite: 5,753 passed in 656 s, no expected failure and none skipped: the 5,749 tests of 6a (5,741
+  passed and 8 strict expected failures) and the 4 new ones. The reference package's folder was
+  unchanged afterwards.
+- Nothing else changes: `tests/data`, the fixture generators, `tests/edge_cases.py` and the bundled
+  numerical code are unchanged (in `_burst_detector/` only the docstring of `__init__.py`, which is
+  not pinned).
+
 ## Assumptions for review
 
 Decided with the reference package's author (25 Nov):
@@ -3137,7 +3395,7 @@ Decided with the reference package's author (25 Nov):
   `connectivity_corr` and rEEG.
 - The burst detector is bundled (step 6). Done in 6a (section 16): bundled with the author's
   permission (25 Nov), under BSD 3-Clause with the detector's notice; the licence line is to be
-  confirmed (below).
+  confirmed (below). Used for the IBI features at the defaults since 6b (section 17).
 
 Open, to be confirmed:
 
@@ -3147,8 +3405,12 @@ Open, to be confirmed:
   (`params['MISSING_DATA_RULE'] = 'original'`, with `EPOCH_IGNORE_PRC_NANS = 50`).
 - Referential check: the option to skip the referential check will be both a
   NEURAL_py parameter and an app setting.
-- IBI: the bundled burst detector follows the 0.6.1 code bit for bit (6a, section 16); the IBI
-  features will use it from step 6b.
+- IBI: the bundled burst detector follows the 0.6.1 code bit for bit (6a, section 16), and the IBI
+  features use it at the defaults since 6b (section 17), selected by
+  `MISSING_DATA_RULE = 'reference'` without a setting of their own (`'original'` keeps `main_IBI`).
+  They need exactly 64 Hz: at any other rate a request with an IBI feature, a default call
+  included, raises `ValueError` before anything is computed, where the fork before 6b computed the
+  other features and gave NaN for IBI.
 - Licence of the bundled detector (6a, section 16): the line `Copyright (c) 2019, John M. O'Toole,
   University College Cork` of the notice the reference package ships for the detector, in each
   bundled module's header, `licenses/burst-detector.txt`, `NOTICE` and the README. Please confirm
@@ -3209,4 +3471,6 @@ Open, to be confirmed:
   is faster than the per-epoch one. It needs more memory for `connectivity_corr` (434 MB for
   60 min of 8 channels, 88 MB before); cutting its filtered epochs one at a time would reduce it.
   With step 5 it is 2.7 and 2.6 times, the defaults of 5a 2.8 and 2.6 in the same runs (section
-  13). With step d it is 2.7 and 2.5 times (section 15).
+  13). With step d it is 2.7 and 2.5 times (section 15). These ratios are for the 19 features
+  without IBI. The IBI features (step 6b) add 3.1 s for 5 min and 38.6 s for 60 min of 8 channels
+  (plain Python), about 1.44 times the time of the 19 others (section 17).

@@ -5,9 +5,11 @@
 
 """The burst detector and IBI summaries of neural_eeg_features 0.6.1, bundled.
 
-Private: not part of NEURAL_py_EEG's public interface. Step 6a bundles it;
-generate_all_features does not use it yet (step 6b): IBI_features.main_IBI
-still looks for the separate py_burst_detector package, as before.
+Private: not part of NEURAL_py_EEG's public interface. Step 6a bundled it;
+since step 6b generate_all_features computes the IBI features with it when
+params['MISSING_DATA_RULE'] is 'reference' (the default), through
+IBI_features.bundled_IBI. With 'original', IBI_features.main_IBI still looks
+for the separate py_burst_detector package, as before.
 
 - detect_bursts(eeg, sampling_rate): one bipolar channel in microvolts, at
   exactly 64 Hz (the detector's training rate); returns BurstResult

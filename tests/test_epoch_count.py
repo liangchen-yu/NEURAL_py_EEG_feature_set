@@ -84,7 +84,9 @@ def test_preallocated_rows_equal_epochs(Fs, settings_of):
 # feature set, for recordings shorter than one epoch: 100 samples, 20 s, 32 s
 # and 32 s + 1 sample with the original 64 s epochs; 100 samples, 5 s, 12 s and
 # 12 s + 1 sample with the default 16 s ones. Without epoch features (IBI only,
-# or no feature) the table has no row; epoch features raise ValueError. (Before
+# or no feature) the table has no row; epoch features raise ValueError. IBI at
+# 256 Hz raises the bundled burst detector's 64 Hz error with the default
+# missing-data rule (step 6b), and gives these shapes with the original. (Before
 # the complete-epochs change, the last length, one sample more than an epoch
 # minus a hop, gave one padded epoch: with 64 s epochs, shapes (1, 1) and
 # (1, 0), and spectral_power (1, 4) at every length.)
@@ -114,8 +116,13 @@ def test_short_recording_shapes(Fs, name, settings_of):
                 with pytest.raises(ValueError, match="shorter than one analysis epoch"):
                     generate_all_features.generate_all_features(data, feat_set=FEATURE_SETS[name], params=params)
                 continue
+            used = params
+            if name == "IBI only" and Fs != 64:
+                with pytest.raises(ValueError, match="^IBI burst detection requires EEG sampled at exactly 64 Hz"):
+                    generate_all_features.generate_all_features(data, feat_set=FEATURE_SETS[name], params=params)
+                used = dict(params, MISSING_DATA_RULE="original")
             median_ch = generate_all_features.generate_all_features(data, feat_set=FEATURE_SETS[name],
-                                                                    params=params)[3]
+                                                                    params=used)[3]
         assert median_ch.shape == expected, (Fs, N, name)
 
 

@@ -1,6 +1,7 @@
 """The burst detector and IBI summaries bundled from neural_eeg_features 0.6.1
-(src/NEURAL_py_EEG/_burst_detector/, step 6a). generate_all_features does not
-use them yet (step 6b); these tests call them directly.
+(src/NEURAL_py_EEG/_burst_detector/, step 6a), called directly and, since step
+6b, through generate_all_features, which uses them for the IBI features with
+the default (reference) missing-data rule.
 
 - The bundled files are the reference package's: the six modules (SHA-256 of
   each: the 0.6.1 file with the changes its header lists); both resources
@@ -15,8 +16,8 @@ use them yet (step 6b); these tests call them directly.
 - Frozen values of the reference package, made once with neural_eeg_features
   0.6.1 and Numba 0.65.1 in its own environment (NumPy 2.4.6, SciPy 1.18.1;
   docs/CHANGES_vs_neural_eeg_features_0.6.1.md, section 16): the annotations of
-  two synthetic recordings run by run, their summaries and sampled scores
-  (within the tolerance of tests/neural_outputs.py); the summaries of
+  two synthetic recordings run by run, their summaries (to 1e-15) and
+  sampled scores (within a cross-platform tolerance, SCORE_RTOL); the summaries of
   hand-made annotations (run lengths, NaN left out, the quarter-second bound,
   Hazen percentiles); and the per-channel IBI values of the two 64 Hz inputs
   of tests/data/reference_neural_eeg_features_0.6.1.json.
@@ -35,21 +36,32 @@ use them yet (step 6b); these tests call them directly.
   stand-in that leaves the curve-length loop as plain Python (the reference's
   results with Numba are the frozen values above).
 - Numba is optional: the bundled loop gives the same results without it.
+- Through generate_all_features (6b): each selected channel classified once
+  per call, all the requested IBI features summarised from it, then the median
+  over the channels of the finite values (annotations injected, values written
+  out); the reference package's frozen summaries end to end; the 64 Hz
+  requirement and infinite samples checked before any work, any form of 64
+  accepted; with the original rule, main_IBI as before.
 
 Synthetic data only.
 """
+import contextlib
+import copy
 import hashlib
 import importlib
 import importlib.util
+import io
 import json
 import os
 import sys
 import tomllib
 import types
+import warnings
 from importlib.resources import files
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import pytest
 from numpy.testing import assert_allclose
 from scipy import linalg, signal
@@ -57,7 +69,7 @@ from scipy import linalg, signal
 import make_reference_neural_eeg_features as generator
 import neural_eeg_features_inputs as inputs
 import neural_outputs
-from NEURAL_py_EEG import NEURAL_parameters
+from NEURAL_py_EEG import IBI_features, NEURAL_parameters, generate_all_features, utils
 from NEURAL_py_EEG import _burst_detector as detector
 from NEURAL_py_EEG._burst_detector import _detector, _detector_filters, _higuchi, _numeric, ibi
 
@@ -171,6 +183,14 @@ FROZEN = {
         "scores": {},
     },
 }
+# The raw scores only are compared within a cross-platform tolerance. They were
+# frozen on Windows; on Linux the maths libraries round the last digits
+# differently, and the detector amplifies that (up to 3.7e-9 relative on
+# ubuntu-latest). The annotations and runs stay exact, the summaries to 1e-15
+# relative (from integer run lengths, the same on every platform). Every frozen
+# score is farther from 0 than this tolerance, so no difference it allows can
+# change a burst decision (a burst where the score is at least 0).
+SCORE_RTOL, SCORE_ATOL = 1e-7, 1e-9
 
 RATE_ERROR = "IBI burst detection requires EEG sampled at exactly 64 Hz (got %s Hz)"
 NUMBER_ERROR = "sampling_rate must be a positive finite number"
@@ -344,9 +364,11 @@ def test_bundled_detector_gives_the_frozen_reference_values():
         assert np.array_equal(np.isnan(result.scores), np.isnan(result.annotations)), name
         summary = summary_tuple(detector.compute_ibi_features(result.annotations, RATE))
         assert_allclose(summary, frozen["summary"], rtol=1e-15, atol=0, err_msg=name)
-        indices = list(frozen["scores"])
-        assert_allclose(result.scores[indices], list(frozen["scores"].values()), rtol=neural_outputs.RTOL,
-                        atol=neural_outputs.ATOL, equal_nan=True, err_msg=name)
+        indices, scores = list(frozen["scores"]), np.array(list(frozen["scores"].values()))
+        finite = np.abs(scores[np.isfinite(scores)])
+        assert (finite > SCORE_ATOL + SCORE_RTOL * finite).all(), name  # 0 outside every score's tolerance
+        assert_allclose(result.scores[indices], scores, rtol=SCORE_RTOL, atol=SCORE_ATOL, equal_nan=True,
+                        err_msg=name)
 
     for name in ("flat zero", "flat constant", "all NaN", "127 samples", "exactly 2 s", "one sample"):
         result = detector.detect_bursts(available[name], RATE)
@@ -522,3 +544,220 @@ def test_numba_is_optional(monkeypatch):
             assert plain._curve_lengths(x, scales).tobytes() == _higuchi._curve_lengths(x, scales).tobytes()
             assert np.array([plain.higuchi_fd(x, k_max)]).tobytes() == \
                 np.array([_higuchi.higuchi_fd(x, k_max)]).tobytes()
+
+
+# ---------------------------------------------------------------------------
+# Through generate_all_features (step 6b)
+# ---------------------------------------------------------------------------
+IBI_ERROR = (RATE_ERROR + ": the IBI features (%s) use the bundled burst detector of neural_eeg_features 0.6.1 "
+             "(params['MISSING_DATA_RULE'] = 'reference'), which was trained at 64 Hz. Resample the recording to "
+             "64 Hz first (preprocessing_EEG.main_preprocessing, Fs_new=64), or leave the IBI features out")
+LABELS = ["C3_O1", "C4_O2", "T3_O1", "T4_O2", "F3_C3"]
+# Hand-made annotations of five channels (MASKS) and their summaries; the
+# fourth has none (all NaN).
+INJECTED = [MASKS["full run length"][0], MASKS["NaN inside an IBI, left out"][0], HAZEN, [NAN, NAN], [1] * 64]
+# The median over the channels of the finite values, written out (the four
+# channels with annotations), as the reference package's extraction.py: each
+# channel summarised on its own, then the median. Pooling the annotations of
+# the channels would give other values.
+CHANNEL_MEDIANS = {"IBI_length_max": (16 / 64 + 17 / 64) / 2, "IBI_length_median": (16 / 64 + 17 / 64) / 2,
+                   "IBI_burst_prc": (100 * 2 / 19 + 100 * 2 / 18) / 2, "IBI_burst_number": 2.0}
+
+
+def recording(n, rate=RATE, labels=LABELS):
+    """Noise on every channel, the channel's number in its first sample."""
+    x = np.random.default_rng(11).normal(scale=20, size=(n, len(labels)))
+    x[0] = np.arange(len(labels))
+    return {"eeg_data": pd.DataFrame(x, columns=labels), "Fs": rate, "ch_labels": list(labels)}
+
+
+def extract(data, feat_set, params=None, **arguments):
+    """generate_all_features' outputs and printed text. With the reference
+    rule a warning fails; the original rule's warnings are as before (numpy's
+    "All-NaN slice" of NaN IBI values; utils.len_cont_zeros' "Must be a
+    binary signal" for NaN annotations) and ignored."""
+    original = params is not None and params["MISSING_DATA_RULE"] == "original"
+    with contextlib.redirect_stdout(io.StringIO()) as printed, warnings.catch_warnings():
+        warnings.simplefilter("ignore" if original else "error")
+        out = generate_all_features.generate_all_features(copy.deepcopy(data), feat_set=feat_set, params=params,
+                                                          **arguments)
+    return out, printed.getvalue()
+
+
+def test_generate_all_features_summarises_each_channel_then_takes_the_median(monkeypatch):
+    """With the default (reference) missing-data rule, as the reference
+    package's extraction.py: each selected channel's whole recording classified
+    once per call, whichever IBI features are requested, all of them
+    summarised from it in one call; then the median over the channels of the
+    finite values. The detector's annotations are injected here (INJECTED: the
+    channel's number in its first sample picks them). main_IBI is not called;
+    the IBI columns keep their names and places; feats_median_ch has no IBI
+    value and feats_per_epochs holds only per-epoch features."""
+    detected, summarised = [], []
+    summarise = detector.compute_ibi_features
+
+    def detect(eeg, sampling_rate):
+        channel = int(np.asarray(eeg)[0])
+        detected.append(channel)
+        assert sampling_rate == RATE and len(eeg) == 1024
+        mask = np.asarray(INJECTED[channel], dtype=float)
+        return ibi.BurstResult(mask, np.full(mask.shape, NAN), {})
+
+    def spy(annotations, sampling_rate, *, requested=None):
+        summarised.append(requested)
+        return summarise(annotations, sampling_rate, requested=requested)
+
+    def legacy(*args):
+        raise AssertionError("main_IBI called with the reference rule")
+
+    monkeypatch.setattr(detector, "detect_bursts", detect)
+    monkeypatch.setattr(detector, "compute_ibi_features", spy)
+    monkeypatch.setattr(IBI_features, "main_IBI", legacy)
+    data = recording(1024)
+    names = [feature + "__05_30" for feature in ibi.IBI_FEATURES]
+
+    (per_epochs, columns, feat_st, median_ch, median_all), printed = extract(
+        data, ["IBI_burst_number", "spectral_power"] + list(ibi.IBI_FEATURES))
+    assert detected == [0, 1, 2, 3, 4] and summarised == [set(ibi.IBI_FEATURES)] * 5
+    assert printed == ""
+    assert columns == generate_all_features.get_feature_names(NEURAL_parameters.NEURAL_parameters(),
+                                                              ["spectral_power"] + list(ibi.IBI_FEATURES))
+    assert columns[-4:] == names
+    for feature in ibi.IBI_FEATURES:
+        assert feat_st[feature].shape == (1,) and feat_st[feature][0] == median_all[feature + "__05_30"][0]
+        assert_allclose(feat_st[feature][0], CHANNEL_MEDIANS[feature], rtol=1e-15, atol=0, err_msg=feature)
+    assert median_ch.shape == (1, 8) and np.isnan(median_ch[names].to_numpy(dtype=float)).all()
+    assert np.shape(per_epochs) == (5, 1, 4)  # spectral_power's
+
+    # A subset, in another order: the same classification, its own columns.
+    detected.clear(), summarised.clear()
+    (per_epochs, columns, feat_st, median_ch, median_all), printed = extract(
+        data, ["IBI_burst_number", "IBI_length_max"])
+    assert detected == [0, 1, 2, 3, 4] and summarised == [{"IBI_burst_number", "IBI_length_max"}] * 5
+    assert columns == ["IBI_length_max__05_30", "IBI_burst_number__05_30"] and list(feat_st) == [
+        "IBI_burst_number", "IBI_length_max"]
+    assert [feat_st[f][0] for f in ("IBI_length_max", "IBI_burst_number")] == [
+        CHANNEL_MEDIANS["IBI_length_max"], CHANNEL_MEDIANS["IBI_burst_number"]]
+    assert np.size(per_epochs) == 0 and median_ch.shape == (1, 2) and np.isnan(median_ch.to_numpy()).all()
+
+    # Selected channels, in the recording's order: the median of their values.
+    detected.clear(), summarised.clear()
+    feat_st = extract(data, list(ibi.IBI_FEATURES), channel_names=["T3_O1", "C3_O1"])[0][2]
+    assert detected == [0, 2]
+    assert_allclose([feat_st[f][0] for f in ibi.IBI_FEATURES],
+                    [(17 / 64 + 35.5 / 64) / 2, (17 / 64 + 26.5 / 64) / 2, (100 * 2 / 19 + 100 * 21 / 551) / 2, 11.5],
+                    rtol=1e-15, atol=0)
+
+    # No IBI feature: no classification.
+    detected.clear(), summarised.clear()
+    extract(data, ["spectral_power", "amplitude_env_mean"])
+    assert detected == [] and summarised == []
+
+
+def test_generate_all_features_gives_the_reference_values():
+    """The bundled detector itself, through generate_all_features at the
+    defaults: the reference package's frozen summaries of the two recordings
+    of FROZEN, from the one channel with annotations (the others all NaN or
+    flat: no annotation, so left out of the median, but kept)."""
+    for name, other in (("bursts with a gap", "flat zero"), ("noise bursts with gaps", "all NaN")):
+        x = recordings()[name]
+        others = np.full(len(x), NAN) if other == "all NaN" else np.zeros(len(x))
+        data = {"eeg_data": pd.DataFrame({"C3_O1": others, "C4_O2": x, "T3_O1": np.full(len(x), NAN)}), "Fs": RATE,
+                "ch_labels": ["C3_O1", "C4_O2", "T3_O1"]}
+        (per_epochs, columns, feat_st, median_ch, median_all), printed = extract(data, list(ibi.IBI_FEATURES))
+        assert_allclose([feat_st[f][0] for f in ibi.IBI_FEATURES], FROZEN[name]["summary"], rtol=1e-15, atol=0,
+                        err_msg=name)
+        assert_allclose(median_all.to_numpy(dtype=float)[0], FROZEN[name]["summary"], rtol=1e-15, atol=0)
+
+
+def test_ibi_needs_64_hz_and_finite_samples_checked_before_any_work(monkeypatch):
+    """With the reference rule, a request with an IBI feature (alone, with
+    others, or a default call) at a rate other than exactly 64 Hz, or with an
+    infinite sample, raises before anything is computed: the reference
+    package's message first. 64 in any form of number gives the same values.
+    Without an IBI feature, or with the original rule, any rate works as
+    before."""
+    work = []
+    for module, name in ((detector, "detect_bursts"), (detector, "compute_ibi_features"),
+                         (IBI_features, "main_IBI"), (generate_all_features, "overlap_epochs"),
+                         (generate_all_features, "epoch_count"), (utils, "bandpass_recording")):
+        monkeypatch.setattr(module, name, lambda *args, name=name, **kwargs: work.append(name))
+    every = ", ".join(ibi.IBI_FEATURES)
+    for rate, shown in ((256, "256"), (63.93, "63.93"), (128.0, "128.0"), (np.nextafter(64.0, np.inf),
+                                                                         "64.00000000000001"),
+                        (np.float32(64.5), "64.5"), (np.array(32), "32")):
+        for feat_set, named in ((["IBI_burst_prc"], "IBI_burst_prc"),
+                                (["spectral_power", "IBI_length_max", "amplitude_env_mean", "IBI_burst_number"],
+                                 "IBI_length_max, IBI_burst_number"), (None, every)):
+            with pytest.raises(ValueError) as raised:
+                extract(recording(2048, rate), feat_set)
+            assert str(raised.value) == IBI_ERROR % (shown, named), (rate, feat_set)
+    for rate in (0, -64, np.inf, NAN, True, "64", None):
+        with pytest.raises(ValueError, match="^" + NUMBER_ERROR + ": the IBI features"):
+            extract(recording(2048, rate), ["IBI_burst_prc"])
+    data = recording(2048)
+    data["eeg_data"].loc[100, "T3_O1"] = -np.inf
+    with pytest.raises(ValueError, match=r"^Channel 'T3_O1': infinity is not a valid EEG sample; use NaN for missing "
+                                         r"values \(the burst detector of the IBI features\)$"):
+        extract(data, ["spectral_power", "IBI_burst_prc"])
+    assert work == []
+    monkeypatch.undo()
+
+    data = recording(2048)
+    for rate in (256, 63.93):  # no IBI feature, or the original rule: no rate check
+        assert extract(recording(2048 * 4, rate), ["spectral_power"])[0][1][0] == "spectral_power__05_4"
+        assert extract(recording(2048 * 4, rate), [])[0][1] == []
+        params = NEURAL_parameters.NEURAL_parameters()
+        params["MISSING_DATA_RULE"] = "original"
+        out, printed = extract(recording(2048 * 4, rate), ["IBI_burst_prc"], params)
+        assert np.isnan(out[2]["IBI_burst_prc"]).all() and "Burst detector not included in path" in printed
+    expected = extract(data, list(ibi.IBI_FEATURES))[0][2]
+    assert all(np.isfinite(expected[f]).all() for f in ibi.IBI_FEATURES)
+    for rate in (64.0, np.int16(64), np.uint8(64), np.float16(64), np.float32(64), np.float64(64), np.array(64),
+                 np.array(64.0)):
+        found = extract(dict(data, Fs=rate), list(ibi.IBI_FEATURES))[0][2]
+        assert all(found[f].tobytes() == expected[f].tobytes() for f in ibi.IBI_FEATURES), repr(rate)
+
+
+def test_the_original_rule_keeps_main_ibi(monkeypatch):
+    """With MISSING_DATA_RULE = 'original' (original_settings()) the IBI
+    features are computed as before step 6b: main_IBI(x, Fs, feat_name) for
+    each feature and channel, which without the separate py_burst_detector
+    prints that it is missing and gives NaN, at any rate; with a stand-in for
+    that detector (its annotations injected), the original arithmetic (a run
+    of N samples counted as N - 1, NaN ending a run), and nanmedian over the
+    channels. The bundled detector is not used."""
+    def bundled(*args, **kwargs):
+        raise AssertionError("the bundled detector called with the original rule")
+
+    monkeypatch.setattr(detector, "detect_bursts", bundled)
+    params = neural_outputs.original_settings()
+    for rate in (RATE, 256):
+        (per_epochs, columns, feat_st, median_ch, median_all), printed = extract(
+            recording(2048, rate), list(ibi.IBI_FEATURES), params)
+        assert columns == [feature + "__05_30" for feature in ibi.IBI_FEATURES] == list(median_all.columns)
+        assert all(np.isnan(feat_st[f]).all() and feat_st[f].shape == (1,) for f in ibi.IBI_FEATURES)
+        assert printed.count("Burst detector not included in path") == 4 * len(LABELS)
+
+    calls = []
+    stand_in = types.ModuleType("burst_detector.eeg_burst_detector")
+
+    def eeg_bursts(x, Fs):
+        calls.append((int(x[0]), Fs))
+        mask = np.asarray(INJECTED[int(x[0])], dtype=float)
+        return mask, np.full(mask.shape, NAN)
+
+    stand_in.eeg_bursts = eeg_bursts
+    package = types.ModuleType("burst_detector")
+    package.eeg_burst_detector = stand_in
+    monkeypatch.setitem(sys.modules, "burst_detector", package)
+    monkeypatch.setitem(sys.modules, "burst_detector.eeg_burst_detector", stand_in)
+    monkeypatch.setattr(sys, "path", list(sys.path))  # main_IBI appends the placeholder path
+    monkeypatch.setattr(IBI_features, "os", types.SimpleNamespace(path=types.SimpleNamespace(isfile=lambda path: True)))
+    data = recording(2048, labels=LABELS[:2])
+    feat_st = extract(data, list(ibi.IBI_FEATURES), params)[0][2]
+    assert calls == [(channel, RATE) for feature in ibi.IBI_FEATURES for channel in (0, 1)]
+    # [1, 0 x 17, 1] and [1, 0 x 8, NaN, 0 x 8, 1]: lengths 16 / 64 s and none
+    # (two runs of 8, too short: 0); bursts 2 of 19 samples in each; 2 bursts
+    assert_allclose([feat_st[f][0] for f in ibi.IBI_FEATURES], [(16 / 64 + 0) / 2, (16 / 64 + 0) / 2, 100 * 2 / 19, 2],
+                    rtol=1e-15, atol=0)

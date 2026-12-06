@@ -557,6 +557,18 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          numpy's median, so any NaN there gives NaN; channels without
                          any sample are dropped). Each feature group gets it
                          with its settings (NEURAL_parameters.group_settings).
+                         It also selects how the IBI features are computed (they
+                         have no setting of their own): 'reference', with the burst
+                         detector and IBI summaries of neural_eeg_features 0.6.1,
+                         bundled (IBI_features.bundled_IBI), which need EEG sampled
+                         at exactly 64 Hz: when an IBI feature is requested, any
+                         other rate, or an infinite sample in a channel, raises
+                         ValueError before anything is computed
+                         (IBI_features.check_detector_rate, check_detector_samples);
+                         resample first (preprocessing_EEG.main_preprocessing,
+                         Fs_new=64, the default). 'original': IBI_features.main_IBI
+                         as before (the separate py_burst_detector at a placeholder
+                         path; without it, a printed message and NaN).
                          Unusable lengths and overlaps of the ordinary epochs
                          (check_epoch_settings, for every request) and of rEEG's
                          windows (check_reeg_window_settings, when an rEEG
@@ -606,6 +618,12 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     than one rEEG window raises ValueError when an rEEG feature is requested
     (reeg_length_error). With both rEEG settings None, rEEG uses the ordinary
     epochs, as the original NEURAL.
+    The IBI features use each channel's whole recording (no epochs): one value
+    per channel, and their summary is the median over the channels (of the
+    finite values with the reference missing-data rule), in feat_st and
+    feats_median_all; their columns of feats_median_ch stay NaN, and they add
+    nothing to feats_per_epochs. With the reference rule each channel is
+    classified once per call, whichever IBI features are requested.
 
     Example:
         import utils
@@ -683,6 +701,16 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     # feature is computed; a supported name missing from a custom
     # params['FEATURE_SET_ALL'] is still accepted.
     NEURAL_parameters.check_requested_features(feat_set)
+    # The IBI features: with the reference missing-data rule, the bundled burst
+    # detector of neural_eeg_features 0.6.1, which needs exactly 64 Hz and no
+    # infinite sample: checked here, before anything is computed (as
+    # neural_eeg_features checks the rate first). With 'original', main_IBI as
+    # before.
+    ibi_requested = [f for f in dict.fromkeys(feat_set) if f.split("_")[0] == "IBI"]
+    bundled_ibi = missing_rule == "reference" and bool(ibi_requested)
+    if bundled_ibi:
+        IBI_features.check_detector_rate(Fs, ibi_requested)
+        IBI_features.check_detector_samples(eeg_data, ch_labels)
     # The rows are the ordinary epochs, whatever is requested (the helpers
     # below check the same; here it comes before rEEG's windows).
     check_epoch_settings(params["EPOCH_LENGTH"], params["EPOCH_OVERLAP"], Fs)
@@ -765,6 +793,7 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     # includes the 4 IBI columns, which stay NaN here
 
     feat_st = dict()
+    ibi_channels = None  # the bundled detector's IBI values of each channel, computed once
     for n in range(N_feats):
         # print('%i / %i' % (n, N_feats-1))
         L_feature = size_feature(feat_set[n], params)
@@ -943,10 +972,21 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
             # B) iterate over epochs:
             feats_channel = np.empty([N_channels, L_feature])
             feats_channel.fill(np.nan)
-            for c in range(N_channels):
-                feats_channel[c, :] = IBI_features.main_IBI(
-                    eeg_data[ch_labels[c]].to_numpy(), Fs, feat_set[n]
-                )
+            if bundled_ibi:
+                # With the reference missing-data rule, as neural_eeg_features
+                # 0.6.1: each channel's whole recording classified once, and all
+                # the requested IBI features summarised from it, at the first
+                # IBI feature of the call (IBI_features.bundled_IBI); then the
+                # median over the channels of the finite values (median_over).
+                if ibi_channels is None:
+                    ibi_channels = [IBI_features.bundled_IBI(eeg_data[ch_labels[c]].to_numpy(), Fs, ibi_requested)
+                                    for c in range(N_channels)]
+                feats_channel[:, 0] = [values[feat_set[n]] for values in ibi_channels]
+            else:
+                for c in range(N_channels):
+                    feats_channel[c, :] = IBI_features.main_IBI(
+                        eeg_data[ch_labels[c]].to_numpy(), Fs, feat_set[n]
+                    )
 
             # and the median over all channels
             feat_st[feat_set[n]] = median_over(feats_channel, missing_rule, np.nanmedian)

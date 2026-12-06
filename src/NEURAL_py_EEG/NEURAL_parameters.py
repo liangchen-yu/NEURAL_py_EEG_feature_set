@@ -201,14 +201,20 @@ def filter_rule(settings):
 #                undefined values (zero power, a flat channel: NaN where a
 #                denominator is 0, as its spectral, fractal, connectivity and
 #                _numeric.divide) and its pair labels
-#                (connectivity_features.infer_channel_pairs).
+#                (connectivity_features.infer_channel_pairs). Since step 6b also
+#                its burst detector and IBI summaries, bundled
+#                (IBI_features.bundled_IBI; EEG at exactly 64 Hz, else
+#                ValueError when an IBI feature is requested).
 #   'original':  as the original NEURAL: an epoch (or rEEG window) is used by
 #                every feature, connectivity included (all its channels
 #                together), if less than EPOCH_IGNORE_PRC_NANS percent of its
 #                samples are NaN; the features leave the NaN samples out;
 #                the tables' medians are numpy's (any NaN gives NaN); channels
 #                without any sample are dropped; undefined values and pair
-#                labels as before (channel_hemisphere_pairs).
+#                labels as before (channel_hemisphere_pairs); the IBI features
+#                as before (IBI_features.main_IBI, NaN without the separate
+#                py_burst_detector).
+# The IBI features have no setting of their own: this rule selects their path.
 MISSING_DATA_RULES = ('reference', 'original')
 # The groups computed per epoch: they get params['MISSING_DATA_RULE'] (group_settings).
 MISSING_DATA_GROUPS = ('spectral', 'FD', 'amplitude', 'rEEG', 'connectivity')
@@ -601,7 +607,8 @@ def NEURAL_parameters():
     # How missing samples (NaN) are handled (MISSING_DATA_RULES above): 'reference', as
     # neural_eeg_features 0.6.1 (EPOCH_IGNORE_PRC_NANS then an integer limit for the spectral,
     # FD and amplitude features only; whole pairs left out for connectivity; finite medians;
-    # empty channels kept); 'original', as the original NEURAL.
+    # empty channels kept; the IBI features by its bundled burst detector, at 64 Hz only);
+    # 'original', as the original NEURAL (IBI by IBI_features.main_IBI).
     params['MISSING_DATA_RULE'] = 'reference'
 
     # Missing samples allowed in an epoch, in percent: 20, as neural_eeg_features 0.6.1

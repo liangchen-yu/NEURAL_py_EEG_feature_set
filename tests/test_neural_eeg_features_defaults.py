@@ -28,9 +28,10 @@ An expected failure accepts only:
   step 5; the mechanism is kept and tested with a planted entry).
 Any other error of generate_all_features, an AssertionError raised inside it
 included, is ExtractorError. The comparisons (MANIFEST, 170) and which of them
-are expected failures (8, all for step 6) are written out here too,
-independently of the fixture, so that an entry lost from or added to the
-fixture fails a test.
+are expected failures (none since step 6b: every change is DONE) are written
+out here too, independently of the fixture, so that an entry lost from or added
+to the fixture fails a test. The expected-failure mechanisms are kept, and
+tested with planted entries.
 """
 import collections
 import contextlib
@@ -38,6 +39,7 @@ import copy
 import hashlib
 import io
 import json
+import sys
 import traceback
 import warnings
 from pathlib import Path
@@ -69,7 +71,7 @@ CHANGES = {
     "6": "step 6 (burst detector and IBI features)",
 }
 ORDER = list(CHANGES)
-DONE = {"3c", "3d", "3e", "3f", "4", "5"}  # the changes made so far; each commit of step 3 and later adds its own
+DONE = {"3c", "3d", "3e", "3f", "4", "5", "6"}  # the changes made so far; each commit of step 3 and later adds its own
 # The default missing-data rule (params['MISSING_DATA_RULE']), written out: it
 # decides how check_tables checks the medians (test_the_missing_data_rule_is_the_default).
 MISSING_DATA_RULE = "reference"
@@ -218,26 +220,18 @@ ORDINARY_EPOCHS = {"64 Hz": 72, "256 Hz": 29, "64 Hz with missing samples": 45}
 
 # Each expected mismatch exactly as it is (Mismatch: values compared, finite here
 # and NaN in the reference package, NaN here and finite there, both finite and
-# outside the tolerance). Since step 5 only the 8 IBI summaries remain (step 6):
-# NEURAL has no burst detector yet (NaN), the reference package has a value.
-# Measured at step 4 (f261855), when 43 entries were frozen; the 35 that waited
-# for step 5 were removed when it was done (5b), and pass since. NEURAL's values
-# themselves are frozen too (MISMATCH_VALUES), and compared within the
-# tolerance. A change that alters a count or a value fails (ChangedMismatch)
-# until both are updated with it.
-EXPECTED_MISMATCHES = {
-    # step 6: NEURAL has no burst detector yet (NaN), the reference package a value
-    ("64 Hz", "IBI_length_max", "summary"): (1, 0, 1, 0),
-    ("64 Hz", "IBI_length_median", "summary"): (1, 0, 1, 0),
-    ("64 Hz", "IBI_burst_prc", "summary"): (1, 0, 1, 0),
-    ("64 Hz", "IBI_burst_number", "summary"): (1, 0, 1, 0),
-    (WITH_NAN, "IBI_length_max", "summary"): (1, 0, 1, 0),
-    (WITH_NAN, "IBI_length_median", "summary"): (1, 0, 1, 0),
-    (WITH_NAN, "IBI_burst_prc", "summary"): (1, 0, 1, 0),
-    (WITH_NAN, "IBI_burst_number", "summary"): (1, 0, 1, 0),
-}
-# How many expected failures wait for each change (8 for step 6; step 5 had 37)
-EXPECTED_FAILURES_PER_CHANGE = {"6": 8}
+# outside the tolerance). Empty since step 6b. Measured at step 4 (f261855),
+# when 43 entries were frozen; the 35 that waited for step 5 were removed when
+# it was done (5b), and the 8 IBI summaries of step 6 (NaN here: no burst
+# detector) in 6b, when the bundled detector gave the reference package's
+# values; all pass since. NEURAL's values were frozen too (MISMATCH_VALUES), and
+# compared within the tolerance: a change that altered a count or a value
+# failed (ChangedMismatch) until both were updated with it. The mechanism is
+# kept, and tested with a planted entry (plant_a_mismatch).
+EXPECTED_MISMATCHES = {}
+# How many expected failures wait for each change (none since 6b; step 6 had 8,
+# step 5 37)
+EXPECTED_FAILURES_PER_CHANGE = {}
 
 
 def mismatch_signature(new, expected):
@@ -266,8 +260,8 @@ def differing(new, expected):
 # value differs from the reference package's (differing), NEURAL's value (null:
 # NaN). Every other value equals the reference package's within the tolerance,
 # so these and the fixture hold all NEURAL's values. Measured at step 4
-# (f261855; the 35 entries of step 5 removed in 5b); remade by running this
-# module with --write-mismatch-values.
+# (f261855; the 35 entries of step 5 removed in 5b, the 8 of step 6 in 6b: no
+# entry left); remade by running this module with --write-mismatch-values.
 MISMATCH_VALUES_FILE = Path(__file__).parent / "neural_eeg_features_mismatch_values.json"
 MISMATCH_VALUES = {(c["input"], c["feature"], c["level"]): c
                    for c in json.loads(MISMATCH_VALUES_FILE.read_text(encoding="utf-8"))["comparisons"]}
@@ -394,10 +388,14 @@ def test_the_comparisons_are_the_frozen_170():
     assert not missing and not extra, "not in the fixture: %s; not in MANIFEST: %s" % (missing, extra)
 
 
-def test_expected_failures_are_the_frozen_ones():
-    """Which comparisons are expected failures, and why, is frozen: the 8 of
-    EXPECTED_MISMATCHES, all for step 6 (KNOWN_FAILURES is empty since step 5).
-    (A change to needs or DONE must change these too.)"""
+def test_expected_failures_are_the_frozen_ones(monkeypatch):
+    """Which comparisons are expected failures, and why, is frozen: none since
+    step 6b (EXPECTED_MISMATCHES and KNOWN_FAILURES are empty, every change is
+    DONE). (A change to needs or DONE must change these too.) The marking is
+    kept and tested: with step 6 taken out of DONE, exactly the 8 IBI summaries
+    are marked, each a strict expected failure accepting only ReferenceMismatch
+    (so a planted comparison that passes is a strict XPASS, a failure)."""
+    assert set(ORDER) == DONE and EXPECTED_MISMATCHES == {} and EXPECTED_FAILURES_PER_CHANGE == {}
     marked = {tuple(p.values) for p in cases() if p.marks}
     known = {(case, feature, level) for case, feature in KNOWN_FAILURES for level in ("summary", "epochs")}
     assert not known & set(EXPECTED_MISMATCHES)
@@ -406,7 +404,14 @@ def test_expected_failures_are_the_frozen_ones():
         sorted(marked - frozen), sorted(frozen - marked))
     per_change = collections.Counter(remaining_changes(*comparison)[-1] for comparison in marked)
     assert dict(per_change) == EXPECTED_FAILURES_PER_CHANGE
-    assert all(feature in IBI_FEATURES for case, feature, level in marked if remaining_changes(case, feature, level)[-1] == "6")
+
+    monkeypatch.setattr(sys.modules[__name__], "DONE", DONE - {"6"})
+    planted = {tuple(p.values): p.marks for p in cases() if p.marks}
+    assert set(planted) == {(case, f, "summary") for case in ("64 Hz", WITH_NAN) for f in IBI_FEATURES}
+    for marks in planted.values():
+        (mark,) = marks
+        assert mark.name == "xfail" and mark.kwargs["strict"] is True and mark.kwargs["raises"] is ReferenceMismatch
+        assert mark.kwargs["reason"] == "until " + CHANGES["6"] + "; needs 6"
 
 
 def test_reference_bands_are_the_defaults():
@@ -533,8 +538,12 @@ def test_changed_values_with_the_same_signature_are_a_failure(monkeypatch, neura
 def test_mismatch_values_are_the_frozen_ones():
     """MISMATCH_VALUES holds one entry per expected mismatch, and each
     entry's places are as many as its signature counts (NaN where NEURAL's
-    value is NaN and the reference package's is not)."""
-    assert set(MISMATCH_VALUES) == set(EXPECTED_MISMATCHES)
+    value is NaN and the reference package's is not). None since step 6b: the
+    file's list of comparisons is empty, and the writer writes it so."""
+    assert set(MISMATCH_VALUES) == set(EXPECTED_MISMATCHES) == set()
+    # Read as text (any line endings: a checkout may convert them), and parsed.
+    text = MISMATCH_VALUES_FILE.read_text(encoding="utf-8")
+    assert text.endswith(', "comparisons": [\n]}\n') and json.loads(text)["comparisons"] == []
     for comparison, stored in MISMATCH_VALUES.items():
         signature = Mismatch(*EXPECTED_MISMATCHES[comparison])
         positions = stored["positions"]
@@ -570,8 +579,8 @@ def write_mismatch_values():
                                 "the reference package's (tests/test_neural_eeg_features_defaults.py, "
                                 "MISMATCH_VALUES)",
                        "tolerance": {"rtol": RTOL, "atol": ATOL}})
-    MISMATCH_VALUES_FILE.write_text(head[:-1] + ', "comparisons": [\n' + ",\n".join(lines) + "\n]}\n",
-                                    encoding="utf-8", newline="\n")
+    body = ",\n".join(lines) + "\n" if lines else ""  # one comparison per line; no blank line if none
+    MISMATCH_VALUES_FILE.write_text(head[:-1] + ', "comparisons": [\n' + body + "]}\n", encoding="utf-8", newline="\n")
 
 
 # ---------------------------------------------------------------------------
@@ -824,8 +833,6 @@ def test_the_filter_is_the_written_out_one(case):
 
 
 if __name__ == "__main__":
-    import sys
-
     if sys.argv[1:] != ["--write-mismatch-values"]:
         sys.exit("usage: python tests/test_neural_eeg_features_defaults.py --write-mismatch-values")
     write_mismatch_values()

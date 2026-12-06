@@ -28,7 +28,10 @@ default values of all these features; with it, values that are undefined on a fl
 zero power are NaN, and the connectivity features pair channels by the reference package's label
 rules (see "Changes to match neural_eeg_features 0.6.1"). Settings that fail in a feature's
 calculation are rejected before any epoch with a `ValueError` naming them, and an error in a
-feature's calculation names the feature and the error.
+feature's calculation names the feature and the error. The IBI features are computed with the
+reference package's burst detector and IBI summaries, bundled with its author's permission; they
+need EEG sampled at exactly 64 Hz, and at any other rate a request with an IBI feature, a default
+call included, raises `ValueError`.
 With the original settings passed as `params`, the results are those described above: the
 original settings restore the original's settings, not its exact outputs, as the corrections
 above (removed features, bias-corrected moments, independent band bins, complete epochs only)
@@ -638,6 +641,53 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     the reference package's errors (the 64 Hz requirement included), bit for bit with the
     reference package when it is present, and Numba optional.
   - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 16.
+- **The IBI features through the bundled burst detector** (6b). **Default IBI values change; at a
+  rate other than 64 Hz, a request with an IBI feature, a default call included, raises
+  `ValueError`.** With `params['MISSING_DATA_RULE'] = 'reference'` (the default),
+  `generate_all_features` computes `IBI_length_max`, `IBI_length_median`, `IBI_burst_prc` and
+  `IBI_burst_number` as neural_eeg_features 0.6.1: each channel's whole recording classified once
+  by the bundled detector (`IBI_features.bundled_IBI`), the requested IBI features summarised from
+  its annotations, and the median over the channels of the finite values. Runs are counted in full
+  (N samples are N / Fs s), missing annotations are left out before runs are counted, intervals of
+  at least a quarter second count, percentiles are Hazen's, a channel without annotations (all
+  missing, flat or shorter than 2 s) is NaN, and a channel without an eligible interval gives 0 for
+  both lengths. With `'original'` (the original settings) `IBI_features.main_IBI` is called as
+  before (it needs the separate py_burst_detector; without it, a printed message and NaN). No new
+  setting: the missing-data rule selects the IBI path.
+  - 64 Hz: the detector was trained at 64 Hz and accepts no other rate. With the reference rule and
+    an IBI feature requested, `IBI_features.check_detector_rate` raises `ValueError` before anything
+    is computed ("IBI burst detection requires EEG sampled at exactly 64 Hz (got 256 Hz): ...
+    Resample the recording to 64 Hz first (preprocessing_EEG.main_preprocessing, Fs_new=64), or
+    leave the IBI features out"), and `check_detector_samples` for an infinite sample, naming the
+    channel. Before: the other features were computed, IBI was NaN and the detector-missing message
+    printed, at any rate. `generate_all_features` does not resample; `main_preprocessing` does
+    (`Fs_new=64` by default). Requests without IBI, and the original rule, accept any rate as
+    before.
+  - At 64 Hz the IBI summaries in `feat_st` and `feats_median_all` are numbers, and the message is
+    no longer printed. Every other output is unchanged (369 calls on 14 synthetic recordings
+    compared with the previous commit: only the IBI summaries, the message and the rate error
+    differ); with the original settings every output, printed text and warning is identical. The IBI
+    columns keep their names and positions; their `feats_median_ch` columns stay NaN, and they add
+    nothing to `feats_per_epochs`.
+  - Each call classifies every channel once, whichever IBI features are requested: request them
+    together. Runtime at the defaults (plain Python, no Numba): 3.1 s for 5 min of 8 channels at
+    64 Hz and 38.6 s for 60 min, about 4.8 s per channel-hour; one IBI feature takes as long as
+    four. A default call takes about 1.44 times as long as the 19 other features alone.
+  - Tests: all 170 comparisons with the reference package's fixtures pass, none an expected
+    failure; `tests/neural_eeg_features_mismatch_values.json` has no comparison left, and the
+    expected-failure mechanisms stay, tested with entries planted in memory. 4 new tests in
+    `tests/test_burst_detector.py` (each channel classified once and summarised, the median, the
+    request subsets and channel selection; the reference values through `generate_all_features`;
+    the 64 Hz and infinity checks before any work; the original rule's `main_IBI`, with a stand-in
+    for the external detector). 15 tests that requested IBI at another rate check the 64 Hz error at
+    the defaults and their old result with the original rule.
+  - CI fix from 6a: `test_bundled_detector_gives_the_frozen_reference_values` failed on Linux, as 5
+    of the 15 frozen detector scores differed in their last digits (up to 3.7e-9 relative). The raw
+    scores are now compared within 1e-7 relative plus 1e-9, after a check that every frozen score
+    is farther from 0 than that; annotations, runs and summaries are compared as before. No value
+    frozen again, the bundled code unchanged.
+  - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 17 (and section 16 for the
+    CI fix).
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

@@ -17,15 +17,22 @@ to generate a set of quantitative features from multichannel EEG recordings.
 Features include amplitude measures, spectral measures, and basic connectivity
 measures (across hemisphere's only). Also, for preterm EEG (assuming gestational age < 32
 weeks), will generate features from bursts annotations (e.g. maximum inter-burst
-interval). Burst annotations require a separate package, also available on
+interval). The burst annotations come from a bundled burst detector (below); the original
+NEURAL needed a separate package, also available on
 [github](https://github.com/otoolej/py_burst_detector). 
 
 The bundled preterm EEG burst detector (`src/NEURAL_py_EEG/_burst_detector/`, since step 6a of
 the changes to match neural_eeg_features 0.6.1) is based on John M. O'Toole's
 [py_burst_detector](https://github.com/otoolej/py_burst_detector) (University College Cork,
 2019, BSD 3-Clause), as adapted in neural_eeg_features 0.6.1, from which it is bundled with that
-package's author's permission. `generate_all_features` does not use it yet (step 6b): until then
-the IBI features still need the separate package above. See `NOTICE` and
+package's author's permission. Since step 6b `generate_all_features` computes the four IBI
+features with it, as neural_eeg_features 0.6.1 does: each channel's whole recording, then the
+median over the channels. The detector was trained at 64 Hz and needs EEG sampled at exactly
+64 Hz: a request with an IBI feature (a default call included) at any other rate raises
+`ValueError` before anything is computed, so resample first
+(`preprocessing_EEG.main_preprocessing`, `Fs_new=64`, the default). With
+`params['MISSING_DATA_RULE'] = 'original'` the IBI features are computed as before, with the
+separate package above (without it they are NaN). See `NOTICE` and
 `licenses/burst-detector.txt`.
 
 Full details of the methods can be found in: `JM O’Toole and GB Boylan (2017). NEURAL:
@@ -170,7 +177,9 @@ whole number of at least 2 and, only for the features that use a window (those f
 `'periodogram'`, only `spectral_diff`; and of the connectivity features, coherence, and BSI unless its
 method is `'periodogram'`), at least the window length in samples; otherwise
 `ValueError` names it. With the default 4096 that limits the four windowed spectral features, BSI and
-coherence, and so a default call, to rates below 1024.25 Hz; use `None` or a longer `n_fft` above.
+coherence to rates below 1024.25 Hz; use `None` or a longer `n_fft` above. This applies to requests
+without the IBI features: a default call, or any request with an IBI feature, needs exactly 64 Hz
+(the bundled burst detector, at the top of this README: other rates raise `ValueError`).
 
 The hop between windows follows neural_eeg_features 0.6.1 for every kind of window
 (`params['HOP_RULE'] = 'reference'`): the ordinary epochs, the spectral and connectivity windows
@@ -257,7 +266,11 @@ missing-data rules of step 5 they took 2.7 and 2.6 times, unchanged on recording
 after step d 2.7 and 2.5 times: about 2.5 to 2.9 times the original settings, depending on recording
 length and machine. `connectivity_corr`
 then needs more memory: a peak of 434 MB for 60 min of 8 channels (88 MB with the per-epoch filter).
-The paired timings are in sections 8, 9, 11, 12, 13 and 15 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
+The IBI features (step 6b), all four in one call, take 3.1 s for 5 min of 8 channels at 64 Hz and
+38.6 s for 60 min (plain Python; the 19 other features took 7.2 s and 88 s in the same runs); one
+IBI feature takes as long as four, as each call classifies every channel once, so request them
+together.
+The paired timings are in sections 8, 9, 11, 12, 13, 15 and 17 of [the changes document](docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
 
 These lines restore the original values of the
 settings that steps 3 to 5 changed:
@@ -592,9 +605,10 @@ run with the same library versions on the same computer:
 - the one-off comparison with the 2020 environment and the web-browser check
   described below.
 
-Not covered: IBI (burst) features through `generate_all_features`, which still need a separate
-burst detector (the bundled one, step 6a, is compared with neural_eeg_features 0.6.1 on its own in
-`tests/test_burst_detector.py`, and used from step 6b); real
+Not covered by the comparison with the original: IBI (burst) features, which the original
+computes only with the separate burst detector (the bundled one, which `generate_all_features`
+uses since step 6b, is compared with neural_eeg_features 0.6.1 in
+`tests/test_burst_detector.py` and `tests/test_neural_eeg_features_defaults.py`); real
 recordings; parameter settings other than those above; categorical, interval
 or multi-level row indexes; macOS. Windows has been tested locally, and CI
 runs on Windows and Ubuntu.
@@ -752,16 +766,20 @@ reference values for each group.
   `tests/test_neural_eeg_features_defaults.py` compares this repository's
   defaults with them, per feature, input and level; the comparisons that
   cannot pass until a later change of the steps to match it are strict
-  expected failures naming that change. At the defaults 19 of the 23
-  features match it on the tested recordings (all but IBI): 162 of the 170
-  comparisons pass, and the 8 IBI summaries wait for step 6b. The reference
+  expected failures naming that change (none since step 6b). At the defaults
+  all 23 features match it on the tested recordings: all 170 comparisons pass,
+  the 8 IBI summaries since step 6b. The reference
   package is not needed to run the tests.
 - The bundled burst detector (step 6a): `tests/test_burst_detector.py` checks
-  it against values frozen from neural_eeg_features 0.6.1 and, when that
+  it against values frozen from neural_eeg_features 0.6.1 (annotations
+  exactly, summaries to 1e-15; the raw scores within 1e-7 relative, as other
+  platforms round their last digits differently) and, when that
   package is next to this repository (or in `NEURAL_EEG_FEATURES_REFERENCE`),
   bit for bit against it on synthetic 64 Hz recordings. Numba is optional:
   without it the detector's Higuchi loop runs as plain Python, with the same
-  results.
+  results. Since step 6b also through `generate_all_features`: each channel
+  classified once per call, the median over the channels, the 64 Hz check
+  before any work, and the original rule's path unchanged.
 
 **Tested versions** (native, Windows 11, Python 3.14.7; historical: all 28 tests of the suite at that time passed)
 
