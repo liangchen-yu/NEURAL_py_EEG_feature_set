@@ -409,6 +409,52 @@ def reeg_window_rows(windows, N, Fs, params):
     return rows
 
 
+def select_channels(eeg_data, ch_labels, channel_names):
+    """The channels named in channel_names: (eeg_data with those columns,
+    their labels as an array), both in the order of the recording, whatever
+    the order of channel_names: a selection gives each channel's values as in
+    the call with all channels, in the same order. None or an
+    empty list: all channels, unchanged (as before). Otherwise channel_names
+    is checked as neural_eeg_features 0.6.1 checks its channel names
+    (extraction._prepare_input), else ValueError: a list (or tuple or array)
+    of names, not one string; each a nonempty string; unique when case and
+    surrounding spaces are ignored; and here also each the label of exactly
+    one channel of the recording (as written in ch_labels). Before, any
+    channel_names failed (pandas KeyError, or a NumPy error for an array)."""
+    if channel_names is None:
+        return eeg_data, ch_labels
+    if isinstance(channel_names, str):
+        raise ValueError("channel_names must be a list of channel labels, not one string; got %r (use [%r])"
+                         % (channel_names, channel_names))
+    try:
+        names = list(channel_names)
+    except TypeError:
+        raise ValueError("channel_names must be a list of channel labels; got %r" % (channel_names,)) from None
+    if not names:
+        return eeg_data, ch_labels
+    for n, name in enumerate(names):
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError("channel_names must be nonempty strings; got %r at position %d" % (name, n))
+    seen = {}
+    for name in names:
+        key = name.strip().upper()
+        if key in seen:
+            raise ValueError("channel_names must be unique (case-insensitive); got %r and %r" % (seen[key], name))
+        seen[key] = name
+    labels = list(ch_labels)
+    unknown = [name for name in names if name not in labels]
+    if unknown:
+        raise ValueError("channel_names %s: not a channel of the recording; its channels are %s"
+                         % (", ".join(repr(name) for name in unknown), ", ".join(repr(str(c)) for c in labels)))
+    repeated = [name for name in names if labels.count(name) > 1]
+    if repeated:
+        raise ValueError("channel_names %s: more than one channel of the recording has this label; each name must "
+                         "select one channel" % ", ".join(repr(name) for name in repeated))
+    wanted = set(names)
+    keep = [i for i, label in enumerate(labels) if label in wanted]  # the recording's order
+    return eeg_data[[labels[i] for i in keep]], np.asarray(ch_labels)[keep]
+
+
 def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None, params=None):
     """
     Syntax: feat_st = generate_all_features(data, save_path, channel_names, feat_set, params)
@@ -417,7 +463,12 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
         data          - either EEG filename or data dictionary with EEG
                          e.g. data dictionary: data_st = utils.gen_test_EEGdata(5*60, 64, 1)
         channel_names  - channel labels to process (default, process all)
-                         e.g. ['C3-O1','C4-O2','F3-C3','F4-C4']
+                         e.g. ['C3-O1','C4-O2','F3-C3','F4-C4']; the outputs keep
+                         the recording's channel order. None or [] processes all.
+                         Each must be a nonempty string, unique without case, and
+                         the label of exactly one channel; else ValueError
+                         (select_channels). Connectivity uses the pairs among the
+                         selected channels.
         feat_set       - list of features to compute,
                          e.g. ['spectral_relative_power','rEEG_CV', 'connectivity_BSI'];
                          a name in NEURAL_parameters.REMOVED_FEATURES, or any other name
@@ -577,17 +628,8 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
 
     feats_per_epochs = np.array([])
 
-    # select channels
-    if not not channel_names:  # Check if channel_names is empty
-        ikeep = []
-        for n in range(len(channel_names)):
-            it = [ind for ind, x in enumerate(ch_labels) if x == channel_names[n]]
-            if not not it:
-                ikeep.append(it)
-
-        rem = [x for x in range(len(ch_labels)) if x not in ikeep]
-        eeg_data = eeg_data.drop([ch_labels[rem]])
-        ch_labels = ch_labels[ikeep]
+    # select channels (before, any channel_names failed with a pandas KeyError)
+    eeg_data, ch_labels = select_channels(eeg_data, ch_labels, channel_names)
 
     # or remove empty channels: with the original missing-data rule only; with
     # 'reference' they are kept, and their values are NaN (as

@@ -2,6 +2,8 @@
 # Date started: 30/01/2020
 # Last updated: <25/07/2022 16:40:13 (BrianM)>
 
+import re
+
 import numpy as np
 from NEURAL_py_EEG import spectral_features
 import warnings
@@ -171,9 +173,14 @@ def _coherence(x, y, Fs, param_st):
     pxy, Nfreq, f_scale, fp = gen_cross_spectrum(x, y, Fs, param_st)
 
     # Where pxx * pyy is 0 (e.g. an all-zero input) the coherence is NaN (0/0)
-    # or inf, as before, but without numpy's RuntimeWarning.
+    # or inf, as before, but without numpy's RuntimeWarning. With the reference
+    # missing-data rule (NEURAL_parameters.undefined_as_nan) it is NaN wherever
+    # pxx * pyy is not above 0, as neural_eeg_features 0.6.1
+    # (connectivity._raw_coherence); elsewhere the same values.
     with np.errstate(divide="ignore", invalid="ignore"):
         c = (np.abs(pxy) ** 2) / (pxx * pyy)
+    if NEURAL_parameters.undefined_as_nan(param_st):
+        c = np.where(pxx * pyy > 0, c, np.nan)
     return c, pxx, pyy, f_scale, fp, Nfreq
 
 
@@ -339,6 +346,20 @@ def connectivity_BSI(
         ibandpass = spectral_features.band_bins(freq_bands[n][0], freq_bands[n][1], Nfreq, Fs)
         if ibandpass.size == 0:
             featx[n] = np.nan  # a band with no bins (as neural_eeg_features 0.6.1)
+            continue
+
+        if NEURAL_parameters.undefined_as_nan(params_st):
+            # The reference missing-data rule: NaN where left + right is not
+            # above 0 (no power on either side), left out of the band's mean,
+            # and NaN without warnings if no bin is left, as
+            # neural_eeg_features 0.6.1 (connectivity.py); elsewhere the
+            # same values.
+            left, right = X_left[ibandpass], X_right[ibandpass]
+            denominator = left + right
+            valid = denominator > 0
+            ratio = np.full(ibandpass.size, np.nan)
+            ratio[valid] = np.abs((left[valid] - right[valid]) / denominator[valid])
+            featx[n] = np.nanmean(ratio) if valid.any() else np.nan
             continue
 
         featx[n] = np.nanmean(
@@ -526,6 +547,36 @@ def connectivity_coh(
     return featx
 
 
+def envelope_correlation(env1, env2, params_st):
+    """The Pearson correlation of two envelopes. With the reference
+    missing-data rule (NEURAL_parameters.undefined_as_nan) as
+    neural_eeg_features 0.6.1's connectivity.envelope_correlation: the dot
+    product of the two envelopes minus their means over the product of their
+    norms, clipped to [-1, 1]; NaN when that product is 0 (a flat channel).
+    No warnings (scipy.stats.pearsonr warns for a nearly constant envelope,
+    e.g. a constant channel after the band-pass filter); on 4,000 random
+    epoch bands the two differ by at most 5.6e-16. With 'original'
+    scipy.stats.pearsonr, as before."""
+    if NEURAL_parameters.undefined_as_nan(params_st):
+        left, right = env1 - env1.mean(), env2 - env2.mean()
+        denominator = np.linalg.norm(left) * np.linalg.norm(right)
+        if denominator == 0:
+            return np.nan
+        return float(np.clip(left @ right / denominator, -1, 1))
+    return stats.pearsonr(env1, env2)[0]
+
+
+def median_over_pairs(values, params_st):
+    """The median of the pairs' correlations, np.nanmedian as before. With the
+    reference missing-data rule (NEURAL_parameters.undefined_as_nan) of the
+    finite values (utils.finite_median, the same value), NaN without numpy's
+    warning when no pair has one (every pair flat), as neural_eeg_features
+    0.6.1 (_numeric.median)."""
+    if NEURAL_parameters.undefined_as_nan(params_st):
+        return utils.finite_median(values)
+    return np.nanmedian(values)
+
+
 def connectivity_corr(
     x,
     Fs,
@@ -602,9 +653,9 @@ def connectivity_corr(
                 env1 = np.abs(signal.hilbert(x1)) ** 2
                 env2 = np.abs(signal.hilbert(x2)) ** 2
 
-                cc_pairs[p] = stats.pearsonr(env1, env2)[0]
+                cc_pairs[p] = envelope_correlation(env1, env2, params_st)
 
-            featx[n] = np.nanmedian(cc_pairs)
+            featx[n] = median_over_pairs(cc_pairs, params_st)
 
         return featx
 
@@ -644,9 +695,9 @@ def connectivity_corr(
             env1 = np.abs(signal.hilbert(x1)) ** 2
             env2 = np.abs(signal.hilbert(x2)) ** 2
 
-            cc_pairs[p] = stats.pearsonr(env1, env2)[0]
+            cc_pairs[p] = envelope_correlation(env1, env2, params_st)
 
-        featx[n] = np.nanmedian(cc_pairs)
+        featx[n] = median_over_pairs(cc_pairs, params_st)
 
     return featx
 
@@ -796,6 +847,77 @@ def channel_hemisphere_pairs(channel_labels):
     return ipairs.astype(int)
 
 
+# The separators of a bipolar label, in the order they are tried:
+# neural_eeg_features 0.6.1's '-', then this NEURAL's own '_'
+# (utils.set_bi_montage writes 'C3_O1').
+PAIR_SEPARATORS = ("-", "_")
+
+
+def _bipolar_parts(label):
+    """(separator, [first, second]) of an upper-case, stripped label: the
+    first separator of PAIR_SEPARATORS that splits it into exactly two
+    parts; (None, None) if none does."""
+    for separator in PAIR_SEPARATORS:
+        parts = label.split(separator)
+        if len(parts) == 2:
+            return separator, parts
+    return None, None
+
+
+def infer_channel_pairs(channel_labels):
+    """
+    The left/right channel pairs of bipolar labels, as neural_eeg_features
+    0.6.1 (connectivity.infer_channel_pairs), also with this NEURAL's '_'
+    labels; used by main_connectivity with the reference missing-data rule
+    (params['MISSING_DATA_RULE'] = 'reference', the default). With 'original',
+    channel_hemisphere_pairs, as before.
+
+    Inputs:
+        channel_labels - list (or array) of channel labels,
+                         e.g. ['C3_O1', 'C4_O2', 'F3-C3', 'F4-C4']
+
+    Outputs:
+        ipairs - 2 x pairs array of indices into channel_labels: row 0 the
+                 left channels, row 1 their right partners, in the order of
+                 the left channels
+
+    The rules, as the reference package's: labels compared without case and
+    surrounding spaces; a label is bipolar if one separator, '-' (the
+    reference package's) or else '_' (utils.set_bi_montage's), splits it into
+    exactly two electrodes; a left channel has numbers that are all odd; its
+    partner has each number one higher (C3 -> C4, F9 -> F10, Fp1 -> Fp2), the
+    same separator, in the same or the reversed order (C3_O1 -> C4_O2 or
+    O2_C4), the first of the two present; labels sharing an electrode (Cz_C3,
+    C4_Cz) are not paired; each channel is in at most one pair. Labels that
+    are not bipolar (C3, Cz-Pz-O1), have no number, or have an even number are
+    not left channels; nothing raises.
+
+    Example: infer_channel_pairs(['C3_O1', 'C4_O2', 'Cz_C3', 'C4_Cz'])
+             -> [[0], [1]]
+    """
+    labels = [str(name).strip().upper() for name in channel_labels]
+    # each normalised label's index (the last one with it, as the reference
+    # package's dictionary of names)
+    index = {label: i for i, label in enumerate(labels)}
+    pairs = []
+    used = set()
+    for i, label in enumerate(labels):
+        separator, parts = _bipolar_parts(label)
+        if separator is None or label in used:
+            continue
+        numbers = [int(n) for n in re.findall(r"\d+", label)]
+        if not numbers or any(n % 2 == 0 for n in numbers):
+            continue
+        mirrored = re.sub(r"\d+", lambda match: str(int(match.group()) + 1), label)
+        reverse = separator.join(mirrored.split(separator)[::-1])
+        target = next((t for t in (mirrored, reverse) if t in index and t not in used), None)
+        if target is None or set(parts) & set(target.split(separator)):
+            continue
+        pairs.append((i, index[target]))
+        used.update((label, target))
+    return np.array(pairs, dtype=int).reshape(-1, 2).T
+
+
 def kept_pairs(x, ileft, iright, ipairs, filtered=None):
     """x (channels x samples), the hemisphere indices ileft and iright, and
     filtered ([band][channel], or None) reduced to the channels of the pairs
@@ -939,8 +1061,17 @@ def main_connectivity(x, Fs, feat_name, ch_labels, params=None, filtered=None):
         check_settings()
         warnings.warn("REQUIRED: channel names for connectivity functions.")
         return np.full(N_freq_bands, np.nan)
-    ileft, iright = channel_hemispheres(ch_labels)
-    ipairs = channel_hemisphere_pairs(ch_labels)
+    # The pairs: with the reference missing-data rule those of
+    # neural_eeg_features 0.6.1, also for '_' labels (infer_channel_pairs; the
+    # left and right channels are those of the pairs); with 'original' as
+    # before (channel_hemispheres and channel_hemisphere_pairs, which raise
+    # for a label with both odd and even numbers).
+    if reference_rule:
+        ipairs = infer_channel_pairs(ch_labels)
+        ileft, iright = ipairs[0], ipairs[1]
+    else:
+        ileft, iright = channel_hemispheres(ch_labels)
+        ipairs = channel_hemisphere_pairs(ch_labels)
 
     # No left/right channel pairs: NaN for each frequency band (intent of
     # MATLAB c521173 and Python 81a04e6, lost in 6638773); was always 4 NaN

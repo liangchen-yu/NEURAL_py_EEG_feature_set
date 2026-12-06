@@ -808,8 +808,6 @@ the cause of drift or guarantee every environment passes.
 **Known limitations inherited from the original** (unchanged; the same with
 pandas 2.3.3 and pandas 3)
 
-- `generate_all_features(..., channel_names=[...])`: selecting channels fails
-  with a `KeyError`, whichever channels are named.
 - `utils.gen_test_EEGdata(..., discont_activity=1)` fails with an `IndexError`
   for recordings shorter than 100 s (they get no bursts); 100 s or longer
   works.

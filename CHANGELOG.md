@@ -24,7 +24,9 @@ Butterworth band-pass, for the amplitude, FD and rEEG features and `connectivity
 handling of missing samples (an epoch with 20 % or more of its samples missing is left out of the
 spectral, FD and amplitude features, the spectral features and FD are NaN for an epoch with any
 missing sample, and a pair with a missing sample is left out of connectivity), which changes the
-default values of all these features (see "Changes to match neural_eeg_features 0.6.1").
+default values of all these features; with it, values that are undefined on a flat channel or with
+zero power are NaN, and the connectivity features pair channels by the reference package's label
+rules (see "Changes to match neural_eeg_features 0.6.1").
 With the original settings passed as `params`, the results are those described above: the
 original settings restore the original's settings, not its exact outputs, as the corrections
 above (removed features, bias-corrected moments, independent band bins, complete epochs only)
@@ -518,6 +520,44 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     as at the original settings for 300 s and 2.6 times for 60 min (the 5a defaults 2.8 and 2.6
     times, in the same runs).
   - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 13.
+- **Flat channels, channel selection and pair labels** (step c). **Default values change on
+  recordings with a flat channel or zero power, and with channel labels that now pair differently**;
+  other recordings, and the original settings, give the same outputs as before.
+  - Flat channels and zero power, with `MISSING_DATA_RULE = 'reference'` (the default): NaN where a
+    denominator of the reference package is 0, without numpy's or scipy's warnings
+    (`NEURAL_parameters.undefined_as_nan`). Relative power NaN when the total power is 0 (was 0,
+    also for a constant channel); flatness, entropy and the edge frequency NaN when the band's
+    power is 0 (were infinity, -0 and 0 Hz); entropy of a one-bin band NaN (was -infinity);
+    `spectral_diff`, Higuchi FD, BSI and correlation NaN as before but without warnings; Katz FD
+    NaN for a zero denominator (was infinity); coherence NaN where the product of the two spectra
+    is 0 (was infinity where it underflows). The amplitude features and rEEG already matched.
+    `fd_higuchi` and `fd_katz` called directly are unchanged. `connectivity_corr` uses the
+    reference package's formula (the dot product of the centred envelopes over the product of
+    their norms, clipped to [-1, 1]) instead of `scipy.stats.pearsonr`: the same value to 5.6e-16,
+    and no `NearConstantInputWarning` for a constant channel in a pair.
+  - `generate_all_features(..., channel_names=[...])` works: it selects the named channels, and the
+    outputs keep the recording's channel order whatever the order of the names; connectivity uses
+    the pairs among the selected channels (before, any list failed with a pandas `KeyError`, an
+    array with a NumPy error).
+    The names are checked as the reference package checks its channel names: a list, not one
+    string; nonempty strings; unique when case is ignored; and each the label of exactly one
+    channel, else `ValueError` naming the problem. `None` and `[]` still mean all channels. With
+    either missing-data rule (a crash fix).
+  - Channel pairs of the connectivity features, with `'reference'`: the reference package's
+    `infer_channel_pairs`, which also reads this NEURAL's `_` labels
+    (`connectivity_features.infer_channel_pairs`). Labels are compared without case and spaces;
+    odd numbers pair with the next even number (F9-T9 with F10-T10, X11 with X12), in the same or
+    the reversed order; labels sharing an electrode are not paired; each channel is in at most one
+    pair; nothing raises. The fork's montage gives the same pairs. Labels in lower case, 9/10 and
+    two-digit numbers now pair (9/10 and two-digit numbers raised `ValueError`); other separators
+    (`C3/O1`, `C3O1`) and digits read one by one (11 with 22) no longer pair. With `'original'`,
+    `channel_hemisphere_pairs` as before.
+  - The original settings (`original_settings()`): every output, error, warning and printed text
+    identical to before, except that `channel_names` now works.
+  - New tests: `tests/test_flat_channels.py` (against values recorded from the reference package)
+    and `tests/test_channel_labels.py`. The reference fixture comparisons are unchanged: 162 of 170
+    pass, the 8 IBI summaries wait for step 6.
+  - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 14.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit

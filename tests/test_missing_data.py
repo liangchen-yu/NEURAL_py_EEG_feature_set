@@ -834,15 +834,22 @@ def test_the_reference_rule_matches_the_reference_package(case, feature, level, 
 
 @pytest.mark.parametrize("feature", NON_IBI)
 def test_both_rules_are_the_same_without_missing_samples(feature):
-    """Without any missing sample both rules give exactly the same outputs."""
+    """Without any missing sample both rules give exactly the same outputs;
+    connectivity_corr the same to rounding, as the reference rule computes it
+    with the reference package's formula and the original rule with
+    scipy.stats.pearsonr (step c)."""
     x = clean(128)
     new, old = (run(x, CHANNELS, [feature], settings(rule, 50)) for rule in ("reference", "original"))
-    np.testing.assert_array_equal(np.asarray(new[0], dtype=float), np.asarray(old[0], dtype=float))
+    same = np.testing.assert_array_equal
+    if feature == "connectivity_corr":
+        def same(a, b):
+            np.testing.assert_allclose(a, b, rtol=0, atol=1e-15)
+    same(np.asarray(new[0], dtype=float), np.asarray(old[0], dtype=float))
     assert new[1] == old[1] and list(new[2]) == list(old[2])
-    np.testing.assert_array_equal(new[2][feature], old[2][feature])
+    same(new[2][feature], old[2][feature])
     for a, b in [(new[3], old[3]), (new[4], old[4])]:
         assert list(a.columns) == list(b.columns)
-        np.testing.assert_array_equal(a.to_numpy(dtype=float), b.to_numpy(dtype=float))
+        same(a.to_numpy(dtype=float), b.to_numpy(dtype=float))
 
 
 # ---------------------------------------------------------------------------

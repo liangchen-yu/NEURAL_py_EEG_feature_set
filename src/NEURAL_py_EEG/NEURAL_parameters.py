@@ -197,13 +197,18 @@ def filter_rule(settings):
 #                (NaN if no pair is left); rEEG has no threshold, and its
 #                summaries use the finite ranges; the medians over epochs and
 #                channels use the finite values only; channels without any
-#                sample are kept (their values are NaN).
+#                sample are kept (their values are NaN). Since step c also its
+#                undefined values (zero power, a flat channel: NaN where a
+#                denominator is 0, as its spectral, fractal, connectivity and
+#                _numeric.divide) and its pair labels
+#                (connectivity_features.infer_channel_pairs).
 #   'original':  as the original NEURAL: an epoch (or rEEG window) is used by
 #                every feature, connectivity included (all its channels
 #                together), if less than EPOCH_IGNORE_PRC_NANS percent of its
 #                samples are NaN; the features leave the NaN samples out;
 #                the tables' medians are numpy's (any NaN gives NaN); channels
-#                without any sample are dropped.
+#                without any sample are dropped; undefined values and pair
+#                labels as before (channel_hemisphere_pairs).
 MISSING_DATA_RULES = ('reference', 'original')
 # The groups computed per epoch: they get params['MISSING_DATA_RULE'] (group_settings).
 MISSING_DATA_GROUPS = ('spectral', 'FD', 'amplitude', 'rEEG', 'connectivity')
@@ -223,6 +228,14 @@ def missing_data_rule(settings):
     rule = settings.get('MISSING_DATA_RULE', 'reference')
     check_missing_data_rule(rule)
     return rule
+
+
+def undefined_as_nan(settings):
+    """True with the reference missing-data rule (missing_data_rule): a value
+    whose denominator is 0 (zero power, a flat channel) is NaN, as in
+    neural_eeg_features 0.6.1 (step c). False with 'original': as before
+    (0, infinity or NaN, with numpy's warnings)."""
+    return missing_data_rule(settings) == 'reference'
 
 
 def check_missing_data_threshold(value):

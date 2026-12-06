@@ -12,11 +12,19 @@ def fd_higuchi(x, kmax="Nope"):
     (Higuchi fractal dimension, [1] in main_fd): about 1 for a smooth line,
     about 2 for white noise. kmax is the largest scale k, in samples; if not
     given, it is len(x) / 10 rounded down. Differences that involve NaN are
-    left out of the curve lengths. No units.
+    left out of the curve lengths. No units. A flat x (every curve length 0)
+    gives NaN from log2(0), with numpy's warnings; main_fd with the reference
+    missing-data rule returns NaN first (_higuchi_curve_lengths).
 
     >fd_higuchi(np.sin(np.arange(1000) / 20), 6)
     1.0033
     """
+    k_all, mean_curve_lengths = _higuchi_curve_lengths(x, kmax)
+    return _higuchi_slope(k_all, mean_curve_lengths)
+
+
+def _higuchi_curve_lengths(x, kmax="Nope"):
+    """The scales k and the mean curve length at each, of fd_higuchi."""
     sample_count = len(x)
     if kmax == "Nope":
         kmax = int(np.floor(len(x) / 10))
@@ -67,6 +75,11 @@ def fd_higuchi(x, kmax="Nope"):
         mean_curve_lengths[k_position] = np.nanmean(curve_lengths)
         k_position += 1
 
+    return k_all, mean_curve_lengths
+
+
+def _higuchi_slope(k_all, mean_curve_lengths):
+    """fd_higuchi from its scales and mean curve lengths."""
     """
     -------------------------------------------------------------------
      form log-log plot of scale v. curve length
@@ -92,11 +105,19 @@ def fd_katz(x, dum=0):
     (Katz fractal dimension, [2] in main_fd). Each sample step counts as 1
     unit of distance, so the result changes with the amplitude scale. The
     second argument is ignored; it lets main_fd call both methods the same
-    way. Any NaN gives NaN. No units.
+    way. Any NaN gives NaN. No units. A denominator of 0 (e.g. [0, 5, 0])
+    gives infinity, with numpy's warning; main_fd with the reference
+    missing-data rule gives NaN (utils.safe_divide).
 
     >fd_katz([3,7,8,9,1])
     2.3875
     """
+    numerator, denominator = _katz_terms(x)
+    return numerator / denominator
+
+
+def _katz_terms(x):
+    """The numerator and the denominator of fd_katz."""
     N = len(x)
     p = N - 1
 
@@ -114,9 +135,28 @@ def fd_katz(x, dum=0):
 
     d = np.max(d)
 
-    D = np.log(p) / (np.log(d / L) + np.log(p))
+    return np.log(p), (np.log(d / L) + np.log(p))
 
-    return D
+
+def _band_fd(feat_name, band_samples, params):
+    """main_fd's value of feat_name ('fd_higuchi' or 'fd_katz') for one band.
+    With the reference missing-data rule (NEURAL_parameters.undefined_as_nan),
+    as neural_eeg_features 0.6.1 (fractal.py): Higuchi NaN when a mean curve
+    length is not finite or not above 0 (a flat band), Katz NaN when its
+    denominator is 0 (its _numeric.divide), without warnings. Otherwise the
+    same expressions; with 'original' exactly as before."""
+    if feat_name == "fd_higuchi":
+        if not NEURAL_parameters.undefined_as_nan(params):
+            return fd_higuchi(band_samples, params["qmax"])
+        k_all, lengths = _higuchi_curve_lengths(band_samples, params["qmax"])
+        if not np.isfinite(lengths).all() or (lengths <= 0).any():
+            return np.nan
+        return _higuchi_slope(k_all, lengths)
+    if feat_name == "fd_katz":
+        if not NEURAL_parameters.undefined_as_nan(params):
+            return fd_katz(band_samples)
+        return utils.safe_divide(*_katz_terms(band_samples))
+    raise ValueError("Feature function not found: %s" % feat_name)
 
 
 def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
@@ -245,8 +285,7 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
         for band_index in range(len(bands)):
             band_samples = np.array(filtered[band_index], dtype=float)
             try:
-                feature_args = (params["qmax"],) if feat_name == "fd_higuchi" else ()
-                band_features[band_index] = eval(feat_name)(band_samples, *feature_args)
+                band_features[band_index] = _band_fd(feat_name, band_samples, params)
             except:
                 raise ValueError("Feature function not found: %s" % feat_name)
         return band_features
@@ -274,8 +313,7 @@ def main_fd(x, fs, feat_name="fd_higuchi", params=None, filtered=None):
 
         try:
             # Only Higuchi takes kmax; Katz gets x alone (MATLAB line 71).
-            feature_args = (params["qmax"],) if feat_name == "fd_higuchi" else ()
-            band_features[band_index] = eval(feat_name)(band_samples, *feature_args)
+            band_features[band_index] = _band_fd(feat_name, band_samples, params)
         except:
             raise ValueError("Feature function not found: %s" % feat_name)
 

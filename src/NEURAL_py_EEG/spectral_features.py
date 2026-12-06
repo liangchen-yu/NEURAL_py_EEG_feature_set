@@ -396,6 +396,11 @@ def spectral_power(x, Fs, feat_name, params_st):
             pxx_total = np.nan
         else:
             pxx_total = np.nansum(pxx[itotal_bandpass]) / N
+        # The reference missing-data rule: a total power of 0 (a flat epoch)
+        # or one not finite gives NaN, as neural_eeg_features 0.6.1
+        # (spectral.py, its _numeric.divide); before, 0 / 0 summed to 0.
+        if NEURAL_parameters.undefined_as_nan(params_st) and not (np.isfinite(pxx_total) and pxx_total != 0):
+            pxx_total = np.nan
     else:
         pxx_total = 1
 
@@ -432,10 +437,13 @@ def spectral_flatness(x, Fs, feat_name, params_st):
 
     featx = np.empty(N_freq_bands)
     featx.fill(np.nan)
+    undefined_as_nan = NEURAL_parameters.undefined_as_nan(params_st)
     for p in range(N_freq_bands):
         ibandpass = band_bins(freq_bands[p][0], freq_bands[p][1], Nfreq, Fs)
         if ibandpass.size == 0:
             continue  # NaN: a band with no bins
+        if undefined_as_nan and not np.nansum(pxx[ibandpass]) > 0:
+            continue  # NaN: no power in the band (as neural_eeg_features 0.6.1; before, infinity)
 
         featx[p] = np.exp(
             np.nanmean(np.log(pxx[ibandpass] + np.spacing(1)))
@@ -463,10 +471,15 @@ def spectral_entropy(x, Fs, feat_name, params_st):
 
     featx = np.empty(N_freq_bands)
     featx.fill(np.nan)
+    undefined_as_nan = NEURAL_parameters.undefined_as_nan(params_st)
     for p in range(N_freq_bands):
         ibandpass = band_bins(freq_bands[p][0], freq_bands[p][1], Nfreq, Fs)
         if ibandpass.size == 0:
             continue  # NaN: a band with no bins
+        if undefined_as_nan and (ibandpass.size < 2 or not np.nansum(pxx[ibandpass]) > 0):
+            # NaN: no power in the band, or a single bin (log(1) = 0), as
+            # neural_eeg_features 0.6.1; before, -0 and -infinity
+            continue
 
         pr = pxx[ibandpass] / np.nansum(pxx[ibandpass])
 
@@ -513,11 +526,19 @@ def spectral_diff(x, Fs, feat_name, params_st):
 
     featx = np.empty(N_freq_bands)
     featx.fill(np.nan)
+    undefined_as_nan = NEURAL_parameters.undefined_as_nan(params_st)
 
     for p in range(N_freq_bands):
         ibandpass = band_bins(freq_bands[p][0], freq_bands[p][1], Nfreq, Fs)
         if ibandpass.size == 0:
             continue  # NaN: a band with no bins
+        if undefined_as_nan:
+            band_power = S_stft[:, ibandpass]
+            finite = band_power[np.isfinite(band_power)]
+            if not (finite.size and finite.max() > 0):
+                # NaN without warnings: no power in the band (as
+                # neural_eeg_features 0.6.1; before, NaN from 0 / 0)
+                continue
 
         S_stft_band =S_stft[:, ibandpass] / np.nanmax(np.nanmax(S_stft[:, ibandpass]))
 
@@ -560,6 +581,11 @@ def spectral_edge_frequency(x, Fs, feat_name, params_st):
 
     # only within this frequency band:
     pxx[np.setdiff1d(range(len(pxx)), itotal_bandpass)] = 0
+
+    # The reference missing-data rule: no power in the total band gives NaN,
+    # as neural_eeg_features 0.6.1 (before, the first bin's frequency, 0 Hz).
+    if NEURAL_parameters.undefined_as_nan(params_st) and not np.nansum(pxx) > 0:
+        return np.nan
 
     pxx = pxx / np.nansum(pxx)
 
