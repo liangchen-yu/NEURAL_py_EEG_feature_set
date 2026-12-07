@@ -1,2 +1,0 @@
-{"about": "This repository's NEURAL at its defaults, where its values differ from the reference package's (tests/test_neural_eeg_features_defaults.py, MISMATCH_VALUES)", "tolerance": {"rtol": 1e-09, "atol": 1e-12}, "comparisons": [
-]}

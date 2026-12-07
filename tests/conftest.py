@@ -13,9 +13,17 @@
   shared by all tests.
 - At the start, pytest shows which NEURAL and library versions are used; at
   the end, a table of the largest differences from the reference.
+- In parallel (pytest-xdist, the default: pyproject.toml's addopts), each
+  worker has its own temporary folder and session fixtures, and sends its rows
+  of the two tables at the end to the controller, which prints them
+  (pytest_sessionfinish, pytest_testnodedown).
+- `collected_items`: every test item collected, before -k, -m or --deselect
+  leave any out (pytest_collection_modifyitems), for the scoreboard's check
+  of what pytest actually collected.
 """
 import json
 import os
+import sys
 from importlib import metadata
 from pathlib import Path
 
@@ -72,14 +80,62 @@ def run_preprocessing(tmp_path_factory):
     return run
 
 
+# The rows of the two tables that pytest-xdist's workers sent (pytest_testnodedown).
+FROM_WORKERS = {"results": [], "tolerance_used": {}}
+
+
+def tolerance_used():
+    """tests/test_feature_filter.py's TOLERANCE_USED in this process ({} if it
+    was not imported here)."""
+    return dict(getattr(sys.modules.get("test_feature_filter"), "TOLERANCE_USED", None) or {})
+
+
+def merge_tolerance_used(into, used):
+    for feature, fraction in used.items():
+        into[feature] = max(into.get(feature, 0.0), fraction)
+
+
+def pytest_sessionfinish(session):
+    """In a pytest-xdist worker: its rows of both tables, for the controller."""
+    output = getattr(session.config, "workeroutput", None)
+    if output is not None:
+        output["neural_results"] = list(neural_outputs.RESULTS)
+        output["tolerance_used"] = tolerance_used()
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """In the pytest-xdist controller: a worker's rows of both tables."""
+    output = getattr(node, "workeroutput", {})
+    FROM_WORKERS["results"].extend(output.get("neural_results", []))
+    merge_tolerance_used(FROM_WORKERS["tolerance_used"], output.get("tolerance_used", {}))
+
+
+# Every test item pytest collected in this process (collected_items).
+COLLECTED_ITEMS = pytest.StashKey[list]()
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config, items):
+    """Records every collected item before -k, -m or --deselect leave any out
+    (in each pytest-xdist worker too: each collects every test), so that
+    tests/test_neural_eeg_features_defaults.py can check the comparisons
+    pytest actually collected."""
+    config.stash[COLLECTED_ITEMS] = list(items)
+
+
+@pytest.fixture
+def collected_items(request):
+    """The test items collected in this process, before any was deselected."""
+    return request.config.stash.get(COLLECTED_ITEMS, [])
+
+
 def feature_filter_summary(terminalreporter):
     """tests/test_feature_filter.py: the largest fraction of the tolerance used
     per feature against the reference package's recorded values (and by the
     filtered samples, 'bandpass'), so that a drift shows before it fails."""
-    import sys
-
-    module = sys.modules.get("test_feature_filter")
-    used = getattr(module, "TOLERANCE_USED", None)
+    used = tolerance_used()
+    merge_tolerance_used(used, FROM_WORKERS["tolerance_used"])
     if not used:
         return
     terminalreporter.section("Feature filter: largest fraction of the tolerance used, against the reference package")
@@ -97,7 +153,7 @@ def pytest_report_header(config):
 
 def pytest_terminal_summary(terminalreporter):
     feature_filter_summary(terminalreporter)
-    results = neural_outputs.RESULTS
+    results = neural_outputs.RESULTS + FROM_WORKERS["results"]
     if not results:
         return
     write = terminalreporter.write_line
@@ -119,6 +175,6 @@ def pytest_terminal_summary(terminalreporter):
     def number(x):
         return "0" if x == 0 else f"{x:.2e}"
 
-    for (case, group), row in rows.items():
+    for (case, group), row in sorted(rows.items()):  # the same order in parallel
         write(f"{case:<10} {group:<22} {row['values']:>7} {row['nan_places']:>5} "
               f"{number(row['largest_abs']):>17} {number(row['largest_rel']):>17} {row['outside_tolerance']:>18}")

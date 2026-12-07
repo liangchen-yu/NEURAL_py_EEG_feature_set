@@ -598,7 +598,13 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          raise ValueError.
 
     Outputs:
-        feats_per_epochs - features estimated over all epochs
+        feats_per_epochs - features estimated over all epochs, of the last
+                           per-channel feature of the call (not connectivity):
+                           channels x epochs x its bands. For the IBI features
+                           with the reference missing-data rule: each channel's
+                           value of every IBI feature of the call, channels x 1
+                           x the IBI columns (in the order of feat_pd_names), the
+                           whole recording as the one epoch
         feat_pd_names - feature names for dataframe
         feat_st - dictionary containing results - not separated into individual frequency bands
         feats_median_ch - DataFrame containing the the median over all channels. Epoch output. Separated in freq bands
@@ -621,9 +627,11 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
     The IBI features use each channel's whole recording (no epochs): one value
     per channel, and their summary is the median over the channels (of the
     finite values with the reference missing-data rule), in feat_st and
-    feats_median_all; their columns of feats_median_ch stay NaN, and they add
-    nothing to feats_per_epochs. With the reference rule each channel is
-    classified once per call, whichever IBI features are requested.
+    feats_median_all; their columns of feats_median_ch stay NaN. With the
+    reference rule each channel is classified once per call, whichever IBI
+    features are requested, and the per-channel values are returned in
+    feats_per_epochs (above), as the reference package's per_channel rows;
+    with the original rule they add nothing to feats_per_epochs, as before.
 
     Example:
         import utils
@@ -982,6 +990,15 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                     ibi_channels = [IBI_features.bundled_IBI(eeg_data[ch_labels[c]].to_numpy(), Fs, ibi_requested)
                                     for c in range(N_channels)]
                 feats_channel[:, 0] = [values[feat_set[n]] for values in ibi_channels]
+                # The per-channel values, as the reference package's per_channel
+                # rows: each channel's value of every IBI feature of the call,
+                # (channels, 1, IBI columns in the order of feat_pd_names); the
+                # whole recording is the one "epoch". feats_median_ch has one
+                # row per epoch, so its IBI columns stay NaN.
+                ibi_columns = sorted(ibi_requested,
+                                     key=lambda f: feat_pd_names.index(feature_column_names(params, f)[0]))
+                feats_per_epochs = np.array([[values[f] for f in ibi_columns] for values in ibi_channels],
+                                            dtype=float).reshape(N_channels, 1, len(ibi_columns))
             else:
                 for c in range(N_channels):
                     feats_channel[c, :] = IBI_features.main_IBI(

@@ -798,17 +798,15 @@ REFERENCE_RULE_COMPARISONS = sorted(c for c in defaults.MANIFEST if c[0] == defa
 
 
 def test_the_comparisons_with_the_reference_rule():
-    """The 54 comparisons of the input with missing samples, but IBI (step 6),
-    with all 39 that need step 5 (the 37 that were expected failures at the
-    default before 5b, and the 2 a median hid). Since 5b none is an expected
-    failure at the default either (test_neural_eeg_features_defaults); here the
-    rule is passed explicitly, so these do not depend on the default."""
+    """The 54 comparisons of the input with missing samples, but IBI, of the
+    scoreboard (test_neural_eeg_features_defaults); the 39 that are not rEEG's
+    needed step 5 (the 37 that were expected failures at the default before 5b,
+    and the 2 a median hid; rEEG's passed before it, every 128 s window of this
+    input staying below the original rule's 50 %). Here the rule is passed
+    explicitly, so these do not depend on the default."""
     assert len(REFERENCE_RULE_COMPARISONS) == 54
-    needs_5 = {c for c in defaults.MANIFEST if "5" in defaults.needs(c[1], c[0])}
-    assert len(needs_5) == 39 and needs_5 <= set(REFERENCE_RULE_COMPARISONS)
-    assert "5" in defaults.DONE and not [c for c in REFERENCE_RULE_COMPARISONS if defaults.remaining_changes(*c)]
-    assert not set(REFERENCE_RULE_COMPARISONS) & set(defaults.EXPECTED_MISMATCHES)
-    assert not {(case, feature) for case, feature, level in REFERENCE_RULE_COMPARISONS} & set(defaults.KNOWN_FAILURES)
+    assert len([c for c in REFERENCE_RULE_COMPARISONS if not c[1].startswith("rEEG")]) == 39
+    assert set(REFERENCE_RULE_COMPARISONS) <= defaults.MANIFEST
 
 
 @pytest.fixture(scope="module")

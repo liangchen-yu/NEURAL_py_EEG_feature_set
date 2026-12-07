@@ -2,3 +2,4 @@
 # Install NEURAL itself first:  pip install -e .
 # then:                         pip install -r requirements-dev.txt
 pytest>=9.1
+pytest-xdist>=3.8

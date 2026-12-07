@@ -253,9 +253,12 @@ def test_feature_functions_called_directly(feature, kind):
     ("connectivity__L_window", 2, ["connectivity_coh_mean"]), ("connectivity__overlap", 99, ["connectivity_coh_mean"]), ("EPOCH_IGNORE_PRC_NANS", 50, ["spectral_power"]),
 ])
 def test_boundary_settings_with_numpy_numbers(key, value, features):
-    expected = run(features, settings(**{key: value}))
+    # An overlap of 99 % outside rEEG needs no rEEG window: two ordinary epochs
+    # (20 s) instead of 130 s, the same windows in each (the slowest cases).
+    eeg = EEG[:20 * 64] if value == 99 and not key.startswith("rEEG") else EEG
+    expected = run(features, settings(**{key: value}), eeg=eeg)
     for kind in kinds_of(value):
-        same(run(features, settings(**{key: kind(value)})), expected)
+        same(run(features, settings(**{key: kind(value)}), eeg=eeg), expected)
 
 
 def test_the_nan_threshold_is_not_rounded():

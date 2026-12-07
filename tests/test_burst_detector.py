@@ -42,6 +42,10 @@ the default (reference) missing-data rule.
   out); the reference package's frozen summaries end to end; the 64 Hz
   requirement and infinite samples checked before any work, any form of 64
   accepted; with the original rule, main_IBI as before.
+- The per-channel IBI values in feats_per_epochs (channels x 1 x the IBI
+  columns): the reference package's extract_features per_channel rows on three
+  synthetic multichannel recordings, frozen (always run) and live (bit for bit,
+  skipped without the reference package).
 
 Synthetic data only.
 """
@@ -480,6 +484,8 @@ def reference():
     try:
         modules = types.SimpleNamespace(ibi=importlib.import_module("neural_eeg_features.ibi"),
                                         filters=importlib.import_module("neural_eeg_features._detector_filters"),
+                                        extraction=importlib.import_module("neural_eeg_features.extraction"),
+                                        config=importlib.import_module("neural_eeg_features.config"),
                                         folder=path)
     except BaseException:
         forget()
@@ -562,6 +568,78 @@ INJECTED = [MASKS["full run length"][0], MASKS["NaN inside an IBI, left out"][0]
 # the channels would give other values.
 CHANNEL_MEDIANS = {"IBI_length_max": (16 / 64 + 17 / 64) / 2, "IBI_length_median": (16 / 64 + 17 / 64) / 2,
                    "IBI_burst_prc": (100 * 2 / 19 + 100 * 2 / 18) / 2, "IBI_burst_number": 2.0}
+# Each channel's own values (channels x the four IBI features), from MASKS.
+INJECTED_VALUES = np.array([MASKS[name][1] for name in ("full run length", "NaN inside an IBI, left out",
+                                                        "Hazen percentiles of 17 to 36 samples", "all NaN",
+                                                        "all burst")], dtype=float)
+
+
+def cycle_bursts(seconds, burst_s, interval_s, offset_s=0.0):
+    """Bursts of burst_s seconds alternating with low amplitude for interval_s
+    seconds (the carrier of bursts()), offset_s seconds into the first cycle."""
+    t = np.arange(RATE * seconds) / RATE
+    carrier = np.sin(2 * np.pi * 2 * t) + 0.25 * np.sin(2 * np.pi * 11 * t)
+    return np.where((t + offset_s) % (burst_s + interval_s) < burst_s, 25.0, 0.02) * carrier
+
+
+def noise_bursts(seconds, seed):
+    """Filtered noise with bursts and intervals of 0.6 to 9 s (as recordings())."""
+    rng = np.random.default_rng(seed)
+    n = RATE * seconds
+    state = np.zeros(n)
+    position, on = 0, True
+    for duration in rng.uniform(0.6, 9.0, size=60):
+        size = int(duration * RATE)
+        state[position:position + size] = on
+        position += size
+        on = not on
+        if position >= n:
+            break
+    return (1.0 + 30.0 * state) * signal.lfilter([1.0], [1.0, -0.9], rng.standard_normal(n))
+
+
+def multichannel_recordings():
+    """Three synthetic 64 Hz recordings whose channels give different IBI
+    values (so a value of the wrong channel, or one pooled over the channels,
+    shows), with a gap, a flat and an empty channel: {name: (samples x
+    channels, labels)}."""
+    per_channel = np.column_stack([cycle_bursts(60, 3, 3), cycle_bursts(60, 2, 4), cycle_bursts(60, 4, 2.5),
+                                   cycle_bursts(60, 1.5, 5, offset_s=1)])
+    per_channel[30 * RATE:31 * RATE, 2] = NAN
+    mixed = np.column_stack([noise_bursts(60, 7), np.zeros(60 * RATE), np.full(60 * RATE, NAN),
+                             cycle_bursts(60, 3, 3, offset_s=2)])
+    mixed[20 * RATE:20 * RATE + 32, 0] = NAN
+    noise = np.column_stack([noise_bursts(90, seed) for seed in (1, 2, 3)])
+    return {"four burst cycles": (per_channel, ["C3_O1", "C4_O2", "T3_O1", "T4_O2"]),
+            "noise, flat, empty, cycles": (mixed, ["C3_O1", "C4_O2", "T3_O1", "T4_O2"]),
+            "noise bursts, three channels": (noise, ["F3_C3", "F4_C4", "Cz_C3"])}
+
+
+# The reference package's per-channel IBI values of multichannel_recordings()
+# (extract_features at its defaults with the four IBI features: the rows of
+# its per_channel table), made once with neural_eeg_features 0.6.1 and Numba
+# 0.65.1 in its own environment (NumPy 2.4.6): per feature, one value per
+# channel in the recording's order; NaN for the flat and the empty channel.
+PER_CHANNEL = {
+    "four burst cycles": {
+        "IBI_length_max": [3.140625, 4.140625, 3.0, 5.109375],
+        "IBI_length_median": [3.140625, 4.140625, 2.640625, 5.0],
+        "IBI_burst_prc": [47.817887931034484, 30.57650862068966, 60.416666666666664, 22.521551724137932],
+        "IBI_burst_number": [10.0, 10.0, 9.0, 9.0],
+    },
+    "noise, flat, empty, cycles": {
+        "IBI_length_max": [7.25, NAN, NAN, 4.0],
+        "IBI_length_median": [6.25, NAN, NAN, 3.140625],
+        "IBI_burst_prc": [55.65217391304348, NAN, NAN, 44.369612068965516],
+        "IBI_burst_number": [6.0, NAN, NAN, 9.0],
+    },
+    "noise bursts, three channels": {
+        "IBI_length_max": [7.75, 5.75, 7.484375],
+        "IBI_length_median": [3.5, 4.75, 4.1015625],
+        "IBI_burst_prc": [56.8359375, 69.51349431818183, 64.5596590909091],
+        "IBI_burst_number": [9.0, 7.0, 8.0],
+    },
+}
 
 
 def recording(n, rate=RATE, labels=LABELS):
@@ -592,7 +670,8 @@ def test_generate_all_features_summarises_each_channel_then_takes_the_median(mon
     finite values. The detector's annotations are injected here (INJECTED: the
     channel's number in its first sample picks them). main_IBI is not called;
     the IBI columns keep their names and places; feats_median_ch has no IBI
-    value and feats_per_epochs holds only per-epoch features."""
+    value; feats_per_epochs holds each channel's own values (not the median),
+    in the channels' order and the IBI columns' order."""
     detected, summarised = [], []
     summarise = detector.compute_ibi_features
 
@@ -627,7 +706,9 @@ def test_generate_all_features_summarises_each_channel_then_takes_the_median(mon
         assert feat_st[feature].shape == (1,) and feat_st[feature][0] == median_all[feature + "__05_30"][0]
         assert_allclose(feat_st[feature][0], CHANNEL_MEDIANS[feature], rtol=1e-15, atol=0, err_msg=feature)
     assert median_ch.shape == (1, 8) and np.isnan(median_ch[names].to_numpy(dtype=float)).all()
-    assert np.shape(per_epochs) == (5, 1, 4)  # spectral_power's
+    # the IBI features come last: each channel's own values, channels x 1 x the IBI columns
+    assert per_epochs.shape == (5, 1, 4)
+    assert_allclose(per_epochs[:, 0, :], INJECTED_VALUES, rtol=1e-15, atol=0)
 
     # A subset, in another order: the same classification, its own columns.
     detected.clear(), summarised.clear()
@@ -638,7 +719,9 @@ def test_generate_all_features_summarises_each_channel_then_takes_the_median(mon
         "IBI_burst_number", "IBI_length_max"]
     assert [feat_st[f][0] for f in ("IBI_length_max", "IBI_burst_number")] == [
         CHANNEL_MEDIANS["IBI_length_max"], CHANNEL_MEDIANS["IBI_burst_number"]]
-    assert np.size(per_epochs) == 0 and median_ch.shape == (1, 2) and np.isnan(median_ch.to_numpy()).all()
+    assert median_ch.shape == (1, 2) and np.isnan(median_ch.to_numpy()).all()
+    assert per_epochs.shape == (5, 1, 2)  # in the order of the columns, not of feat_set
+    assert_allclose(per_epochs[:, 0, :], INJECTED_VALUES[:, [0, 3]], rtol=1e-15, atol=0)
 
     # Selected channels, in the recording's order: the median of their values.
     detected.clear(), summarised.clear()
@@ -668,6 +751,81 @@ def test_generate_all_features_gives_the_reference_values():
         assert_allclose([feat_st[f][0] for f in ibi.IBI_FEATURES], FROZEN[name]["summary"], rtol=1e-15, atol=0,
                         err_msg=name)
         assert_allclose(median_all.to_numpy(dtype=float)[0], FROZEN[name]["summary"], rtol=1e-15, atol=0)
+
+
+def multichannel_data(x, labels):
+    return {"eeg_data": pd.DataFrame(x, columns=labels), "Fs": RATE, "ch_labels": list(labels)}
+
+
+def test_generate_all_features_returns_the_reference_per_channel_values():
+    """With the default (reference) rule, feats_per_epochs holds each channel's
+    value of every IBI feature of the call, channels x 1 x the IBI columns (the
+    whole recording as the one epoch): the reference package's per_channel rows
+    (PER_CHANNEL, frozen), in the recording's channel order, NaN for a flat and
+    an empty channel. The summary is their finite median; feats_median_ch has no
+    IBI value. One feature, a subset in another order, a later per-epoch feature
+    (its own cube then, as before) and channel_names. Every score is farther from
+    0 than the cross-platform tolerance (SCORE_RTOL), so the annotations, and
+    these values, are the same on every platform."""
+    for name, (x, labels) in multichannel_recordings().items():
+        for channel in range(x.shape[1]):
+            scores = detector.detect_bursts(x[:, channel], RATE).scores
+            finite = np.abs(scores[np.isfinite(scores)])
+            assert (finite > SCORE_ATOL + SCORE_RTOL * finite).all(), (name, channel)
+        expected = np.array([PER_CHANNEL[name][feature] for feature in ibi.IBI_FEATURES]).T  # channels x features
+        data = multichannel_data(x, labels)
+        (per_epochs, columns, feat_st, median_ch, median_all), printed = extract(data, list(ibi.IBI_FEATURES))
+        assert columns == [feature + "__05_30" for feature in ibi.IBI_FEATURES] and printed == ""
+        assert per_epochs.shape == (len(labels), 1, 4), name
+        assert_allclose(per_epochs[:, 0, :], expected, rtol=1e-15, atol=0, err_msg=name)
+        assert_allclose(median_all.to_numpy(dtype=float)[0], np.nanmedian(expected, axis=0), rtol=1e-15, atol=0)
+        assert np.isnan(median_ch.to_numpy(dtype=float)).all()
+
+        per_epochs = extract(data, ["IBI_burst_number", "spectral_power", "IBI_length_max"])[0][0]
+        assert per_epochs.shape == (len(labels), 1, 2), name  # the IBI columns' order
+        assert_allclose(per_epochs[:, 0, :], expected[:, [0, 3]], rtol=1e-15, atol=0, err_msg=name)
+        out = extract(data, ["IBI_length_max", "spectral_power"])[0]
+        epochs = (len(x) // RATE - 16) // 4 + 1  # 16 s epochs, one every 4 s
+        assert out[0].shape == (len(labels), epochs, 4), name  # spectral_power's, computed last
+
+    x, labels = multichannel_recordings()["four burst cycles"]
+    expected = np.array([PER_CHANNEL["four burst cycles"][feature] for feature in ibi.IBI_FEATURES]).T
+    for index, feature in enumerate(ibi.IBI_FEATURES):
+        per_epochs = extract(multichannel_data(x, labels), [feature])[0][0]
+        assert per_epochs.shape == (4, 1, 1)
+        assert_allclose(per_epochs[:, 0, 0], expected[:, index], rtol=1e-15, atol=0, err_msg=feature)
+    # selected channels: their values, in the recording's order
+    per_epochs = extract(multichannel_data(x, labels), list(ibi.IBI_FEATURES), channel_names=["T4_O2", "C4_O2"])[0][0]
+    assert_allclose(per_epochs[:, 0, :], expected[[1, 3]], rtol=1e-15, atol=0)
+
+
+def test_per_channel_values_match_extract_features(reference):
+    """The per-channel IBI values (feats_per_epochs) and the summaries
+    (feats_median_all) equal the reference package's extract_features
+    per_channel and summary rows bit for bit, on multichannel_recordings(),
+    for the four IBI features, a subset in another order and one feature; and
+    its per_channel rows are the frozen PER_CHANNEL."""
+    for name, (x, labels) in multichannel_recordings().items():
+        for requested in (ibi.IBI_FEATURES, ("IBI_burst_number", "IBI_length_max"), ("IBI_burst_prc",)):
+            theirs = reference.extraction.extract_features(
+                pd.DataFrame(x, columns=labels), RATE, config=reference.config.FeatureConfig(features=requested))
+            rows, summary = theirs.per_channel, theirs.summary
+            (per_epochs, columns, feat_st, median_ch, median_all), printed = extract(
+                multichannel_data(x, labels), list(requested))
+            features = [column.split("__")[0] for column in columns]
+            assert sorted(features) == sorted(requested) and len(rows) == len(labels) * len(features)
+            assert per_epochs.shape == (len(labels), 1, len(features)), (name, requested)
+            for channel, label in enumerate(labels):
+                for index, feature in enumerate(features):
+                    (value,) = rows.value[(rows.channel == label) & (rows.feature == feature) & (rows.band == "none")]
+                    assert np.array([per_epochs[channel, 0, index]]).tobytes() == np.array([value]).tobytes(), (
+                        name, label, feature)
+                    if requested == ibi.IBI_FEATURES:
+                        frozen = PER_CHANNEL[name][feature][channel]
+                        assert value == frozen or (np.isnan(value) and np.isnan(frozen)), (name, label, feature)
+            for feature in features:
+                (value,) = summary.value[(summary.feature == feature) & (summary.band == "none")]
+                assert np.array([median_all[feature + "__05_30"][0]]).tobytes() == np.array([value]).tobytes()
 
 
 def test_ibi_needs_64_hz_and_finite_samples_checked_before_any_work(monkeypatch):

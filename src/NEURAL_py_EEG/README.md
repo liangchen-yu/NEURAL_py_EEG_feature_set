@@ -8,8 +8,11 @@ measures (across hemisphere's only). Also, for preterm EEG (assuming gestational
 weeks), will generate features from bursts annotations (e.g. maximum inter-burst
 interval). The burst annotations come from the bundled burst detector of neural_eeg_features
 0.6.1 (based on [py_burst_detector](https://github.com/otoolej/py_burst_detector); EEG at
-exactly 64 Hz), since step 6b; with `params['MISSING_DATA_RULE'] = 'original'` from that separate
-package, as in the original NEURAL. See the top-level README.
+exactly 64 Hz), since step 6b, and each channel's values are returned in `feats_per_epochs`
+(channels x 1 x the IBI columns): a default 64 Hz call now returns each channel's four IBI values
+there, in the block that held `rEEG_asymmetry`'s per-epoch values (as before, `feats_per_epochs`
+holds the call's last per-channel feature). With `params['MISSING_DATA_RULE'] = 'original'` the
+annotations come from that separate package, as in the original NEURAL. See the top-level README.
 
 Full details of the methods can be found in: `JM O’Toole and GB Boylan (2017). NEURAL:
 quantitative features for newborn EEG using Matlab. ArXiv e-prints, arXiv:1704.05694`

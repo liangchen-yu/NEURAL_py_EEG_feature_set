@@ -32,9 +32,10 @@ dependencies = [
 Homepage = "https://github.com/BrianMur92/NEURAL_py_EEG_feature_set"
 "Bug Tracker" = "https://github.com/BrianMur92/NEURAL_py_EEG_feature_set/issues"
 
-# Tools for developing and testing (uv installs this group by default).
+# Tools for developing and testing (uv installs this group by default);
+# pytest-xdist runs the tests in parallel (addopts below).
 [dependency-groups]
-dev = ["pytest>=9.1"]
+dev = ["pytest>=9.1", "pytest-xdist>=3.8"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -51,6 +52,10 @@ testpaths = ["tests"]
 # Import NEURAL from this folder's src/ (the working copy), even if another
 # copy is installed; tests/conftest.py checks this.
 pythonpath = ["src"]
+# In parallel, one worker per CPU core (pytest-xdist; an idle worker takes tests
+# queued for a busy one). "pytest -n 0" runs them in one process, in order;
+# "-n 4" uses four workers.
+addopts = ["-n", "auto", "--dist", "worksteal"]
 # NEURAL's utils.len_cont_zeros warns "Must be a binary signal" during normal
 # use (its check is the wrong way round); hide only that message in test output.
 filterwarnings = ["ignore:Must be a binary signal:DeprecationWarning"]

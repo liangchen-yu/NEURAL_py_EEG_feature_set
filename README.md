@@ -27,7 +27,11 @@ the changes to match neural_eeg_features 0.6.1) is based on John M. O'Toole's
 2019, BSD 3-Clause), as adapted in neural_eeg_features 0.6.1, from which it is bundled with that
 package's author's permission. Since step 6b `generate_all_features` computes the four IBI
 features with it, as neural_eeg_features 0.6.1 does: each channel's whole recording, then the
-median over the channels. The detector was trained at 64 Hz and needs EEG sampled at exactly
+median over the channels; each channel's values are returned in `feats_per_epochs` (channels x 1 x
+the IBI columns, the whole recording as the one epoch). So a default 64 Hz call now returns each
+channel's four IBI values in `feats_per_epochs`, in the block that held `rEEG_asymmetry`'s
+per-epoch values: as before, `feats_per_epochs` holds the call's last per-channel feature.
+The detector was trained at 64 Hz and needs EEG sampled at exactly
 64 Hz: a request with an IBI feature (a default call included) at any other rate raises
 `ValueError` before anything is computed, so resample first
 (`preprocessing_EEG.main_preprocessing`, `Fs_new=64`, the default). With
@@ -686,8 +690,8 @@ With [uv](https://docs.astral.sh/uv/), which installs the exact versions in
     uv sync --locked
 
 `--locked` stops with an error instead of changing `uv.lock`. uv installs
-NEURAL in editable mode (Python uses the code in this folder) and pytest
-(the `dev` group in `pyproject.toml`).
+NEURAL in editable mode (Python uses the code in this folder), pytest and
+pytest-xdist (the `dev` group in `pyproject.toml`).
 
 With pip instead (versions not fixed: `pyproject.toml` gives only minimum
 versions; ideally in a virtual environment):
@@ -703,7 +707,10 @@ Windows this needs the Microsoft C++ Build Tools, on Linux a C compiler.
 
     uv run pytest
 
-(with pip: `python -m pytest`). This takes about a minute. pytest first shows which NEURAL and library
+(with pip: `python -m pytest`). The tests run in parallel, one worker per CPU
+core (pytest-xdist, set in `pyproject.toml`): about 2 minutes on 24
+cores, about 15 minutes in one process (`uv run pytest -n 0`); `-n 4` uses
+four workers. pytest first shows which NEURAL and library
 versions it uses (and stops if it would test any copy of NEURAL other than
 this folder's `src/`); at the end it prints the largest difference from the
 reference values for each group.
@@ -764,12 +771,10 @@ reference values for each group.
   `tests/make_reference_neural_eeg_features.py` in that package's environment
   (its header lists the command; the file records its provenance).
   `tests/test_neural_eeg_features_defaults.py` compares this repository's
-  defaults with them, per feature, input and level; the comparisons that
-  cannot pass until a later change of the steps to match it are strict
-  expected failures naming that change (none since step 6b). At the defaults
-  all 23 features match it on the tested recordings: all 170 comparisons pass,
-  the 8 IBI summaries since step 6b. The reference
-  package is not needed to run the tests.
+  defaults with them, per feature, input and level. At the defaults all 23
+  features match it on the tested recordings: all 170 comparisons pass (the
+  8 IBI summaries since step 6b), and a test checks that exactly these 170
+  are run. The reference package is not needed to run the tests.
 - The bundled burst detector (step 6a): `tests/test_burst_detector.py` checks
   it against values frozen from neural_eeg_features 0.6.1 (annotations
   exactly, summaries to 1e-15; the raw scores within 1e-7 relative, as other
@@ -779,7 +784,13 @@ reference values for each group.
   without it the detector's Higuchi loop runs as plain Python, with the same
   results. Since step 6b also through `generate_all_features`: each channel
   classified once per call, the median over the channels, the 64 Hz check
-  before any work, and the original rule's path unchanged.
+  before any work, and the original rule's path unchanged; and each channel's
+  values in `feats_per_epochs`, bit for bit the reference package's
+  per-channel values on three synthetic recordings of 3 and 4 channels.
+- The installed package: CI builds the sdist and the wheel, installs the
+  wheel into a new virtual environment and checks it from outside the
+  checkout (`tests/check_installed_package.py`: the burst detector's
+  resources read as package data, `detect_bursts` run, the licence files).
 
 **Tested versions** (native, Windows 11, Python 3.14.7; historical: all 28 tests of the suite at that time passed)
 
@@ -823,7 +834,11 @@ code (commit 78c9425, pandas 2.3.3) in an isolated environment to regenerate the
 main, edge-case and input-type references on that runner. The tests compare
 this maintained version with those values at the unchanged tolerance (relative 1e-9, absolute
 1e-12). The window references (`reference_windows.json`) stay committed: they
-need the 2020 environment and are still tested.
+need the 2020 environment and are still tested. The tests run in parallel. A
+last step builds the sdist and the wheel, installs the wheel into a new virtual
+environment with the tested versions and checks it with `python -I` from
+outside the checkout (`tests/check_installed_package.py`); it runs even if the
+tests fail.
 
 The dd7235e drift-guard step reported maximum runner-versus-PC differences of
 1.6e-7 relative on the Windows runner and 3.2e-7 on the Ubuntu runner. The first

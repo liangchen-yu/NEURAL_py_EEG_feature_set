@@ -1,5 +1,6 @@
 """This repository's NEURAL at its defaults against the reference package
-neural_eeg_features 0.6.1 at its defaults, on the same synthetic inputs.
+neural_eeg_features 0.6.1 at its defaults, on the same synthetic inputs: the
+scoreboard, 170 comparisons, every one of which must pass.
 
 The reference values are in tests/data/reference_neural_eeg_features_0.6.1.json,
 made once by tests/make_reference_neural_eeg_features.py with the reference
@@ -8,30 +9,14 @@ and checked against the SHA-256 stored with the values.
 
 Each feature is compared per input and level (summary; per channel; per
 epoch, matched by start time), within the regression tolerance of
-tests/neural_outputs.py. A comparison that cannot pass before a later change is
-a strict expected failure naming that change (needs, DONE): when a change
-lands, it is added to DONE, and its comparisons must then pass (a strict
-expected failure that passes fails the run).
-
-Each comparison first checks every table generate_all_features returned
-(check_tables: exactly the reference's bands as columns, with labels written out
-here; the rows and dimensions; the summaries agreeing with the tables they come
-from). A wrong layout is a plain AssertionError, never an expected failure.
-An expected failure accepts only:
-- ReferenceMismatch: the values differ, exactly as frozen in
-  EXPECTED_MISMATCHES (how many values, NaN on which side, how many outside the
-  tolerance), and NEURAL's values are the frozen ones (MISMATCH_VALUES, in
-  tests/neural_eeg_features_mismatch_values.json), within the tolerance. Any
-  other mismatch of an expected failure is ChangedMismatch.
-- KnownExtractorFailure: a known error of NEURAL on these inputs, listed in
-  KNOWN_FAILURES, matched exactly, for its own comparisons only (none since
-  step 5; the mechanism is kept and tested with a planted entry).
-Any other error of generate_all_features, an AssertionError raised inside it
-included, is ExtractorError. The comparisons (MANIFEST, 170) and which of them
-are expected failures (none since step 6b: every change is DONE) are written
-out here too, independently of the fixture, so that an entry lost from or added
-to the fixture fails a test. The expected-failure mechanisms are kept, and
-tested with planted entries.
+tests/neural_outputs.py. Each comparison first checks every table
+generate_all_features returned (check_tables: exactly the reference's bands as
+columns, with labels written out here; the rows and dimensions; the summaries
+agreeing with the tables they come from). The comparisons (MANIFEST, 170) are
+written out here too, independently of the fixture, so that an entry lost from
+or added to the fixture fails a test. (Until step 6b a comparison that could
+not pass yet was a strict expected failure naming the change it waited for;
+since 6b every comparison passes, and that mechanism was removed.)
 """
 import collections
 import contextlib
@@ -39,8 +24,6 @@ import copy
 import hashlib
 import io
 import json
-import sys
-import traceback
 import warnings
 from pathlib import Path
 
@@ -58,109 +41,9 @@ FIXTURE = Path(__file__).parent / "data" / generator.OUTPUT_NAME
 REFERENCE = json.loads(FIXTURE.read_text(encoding="utf-8"))
 RTOL, ATOL = neural_outputs.RTOL, neural_outputs.ATOL
 
-# The changes, in order, after which this repository's defaults and
-# conventions match the reference package's (docs/CHANGES_vs_neural_eeg_features_0.6.1.md).
-CHANGES = {
-    "3c": "3c (rEEG: its own 128 s / 50 % windows and the single 1-20 Hz band)",
-    "3d": "3d (ordinary epochs of 16 s with 75 % overlap)",
-    "3e": "3e (spectral windows: 4 s Blackman-Harris, 75 %, FFT length 4096)",
-    "3f": "3f (connectivity: Welch PSD, 4 s Blackman-Harris windows, 75 %, FFT length 4096, analytic "
-          "threshold from the actual window count)",
-    "4": "step 4 (feature filters: whole-recording SOS band-pass)",
-    "5": "step 5 (missing data: 20 % rule, NaN epochs and pairs)",
-    "6": "step 6 (burst detector and IBI features)",
-}
-ORDER = list(CHANGES)
-DONE = {"3c", "3d", "3e", "3f", "4", "5", "6"}  # the changes made so far; each commit of step 3 and later adds its own
 # The default missing-data rule (params['MISSING_DATA_RULE']), written out: it
 # decides how check_tables checks the medians (test_the_missing_data_rule_is_the_default).
 MISSING_DATA_RULE = "reference"
-
-
-def needs(feature, case):
-    """The changes this feature's comparison on this input needs."""
-    group = feature.split("_")[0]
-    if group == "IBI":
-        return {"6"}
-    if feature in ("spectral_power", "spectral_relative_power"):
-        result = {"3d"}  # periodogram of the epoch: only the epochs
-    elif group == "spectral":
-        result = {"3d", "3e"}
-    elif feature in ("connectivity_BSI", "connectivity_coh_mean"):
-        result = {"3d", "3f"}
-    elif group == "rEEG":
-        # Its own windows; filtered signals. Not step 5, even with NaN: the
-        # reference's rEEG bypasses the epoch NaN threshold, and these inputs'
-        # NaN leave every 128 s window below NEURAL's 50 % (all 15 rEEG
-        # comparisons of each input pass).
-        return {"3c", "4"}
-    else:  # amplitude, FD, connectivity_corr: filtered signals within the epochs
-        result = {"3d", "4"}
-    if np.isnan(inputs.make_input(case)[0]).any():
-        result.add("5")
-    return result
-
-
-class KnownExtractorFailure(Exception):
-    """generate_all_features fails, in exactly the way listed in KNOWN_FAILURES."""
-
-
-class ExtractorError(RuntimeError):
-    """generate_all_features failed other than as listed in KNOWN_FAILURES (an
-    AssertionError raised inside it included): never an expected failure."""
-
-
-Mismatch = collections.namedtuple("Mismatch", "values finite_here_nan_there nan_here_finite_there outside_tolerance")
-
-
-class ReferenceMismatch(AssertionError):
-    """The values differ from the reference package's (after check_tables
-    passed): the only AssertionError an expected failure accepts, and only with
-    its frozen signature (EXPECTED_MISMATCHES) and NEURAL's frozen values
-    (MISMATCH_VALUES). new and expected: the arrays compared."""
-
-    def __init__(self, what, signature, detail, new, expected):
-        super().__init__("%s: %s\n%s" % (what, signature, detail))
-        self.signature, self.new, self.expected = signature, new, expected
-
-
-class ChangedMismatch(RuntimeError):
-    """An expected failure whose values differ other than as frozen in
-    EXPECTED_MISMATCHES and MISMATCH_VALUES: a failure."""
-
-
-# (input, feature): (exception type, message, function and exception that
-# cause it, the change that removes it). Only these errors become
-# KnownExtractorFailure (an expected failure); any other error is an error.
-# Empty since step 5: its one entry, coherence on the input with missing
-# samples (ValueError "Feature function not found: connectivity_coh_mean",
-# caused in gen_cross_spectrum by "operands could not be broadcast together
-# with shapes (11,2049) (13,2049)"), passes since the reference missing-data
-# rule is the default (5b). test_a_known_failure_is_matched_exactly keeps the
-# mechanism tested.
-KNOWN_FAILURES = {}
-
-
-def known_failure(case, feature, error):
-    """KnownExtractorFailure if error is exactly the known failure of
-    (case, feature) in KNOWN_FAILURES: its type and message, and its cause's
-    type, message and function. Before step 5 this was coherence on the input
-    with missing samples: NaN samples removed separately from the two channels
-    of a pair left them different numbers of windows (11 and 13 with 3f's 4 s
-    windows), which gen_cross_spectrum cannot multiply; reported by
-    main_connectivity as "Feature function not found". The reference package
-    excludes a pair with NaN from that epoch, as NEURAL does since 5b."""
-    known = KNOWN_FAILURES.get((case, feature))
-    if known is None:
-        return None
-    kind, message, function, cause_kind, cause_message, change = known
-    cause = error.__context__
-    if (type(error) is kind and str(error) == message and type(cause) is cause_kind
-            and cause_message in str(cause) and function in [f.name for f in traceback.extract_tb(cause.__traceback__)]):
-        return KnownExtractorFailure("%s on %s, until %s: %s (%s in %s: %s)"
-                                     % (feature, case, CHANGES[change], error, cause_kind.__name__, function, cause))
-    return None
-
 
 LEVELS = ("summary", "per_channel", "epochs")
 
@@ -181,9 +64,9 @@ WITH_NAN = "64 Hz with missing samples"
 def manifest():
     """Every (input, feature, level) compared: 16 single-channel features at 3
     levels, 3 connectivity features at 2 (they have no per-channel values), on
-    each input, and the 4 IBI features' summaries (NEURAL has no other IBI
-    values) on the 64 Hz inputs only (the reference package computes IBI at
-    64 Hz only). 170."""
+    each input, and the 4 IBI features' summaries on the 64 Hz inputs only (the
+    reference package computes IBI at 64 Hz only; the per-channel IBI values are
+    compared in tests/test_burst_detector.py). 170."""
     comparisons = set()
     for case in CASE_NAMES:
         comparisons |= {(case, f, level) for f in SINGLE_CHANNEL_FEATURES for level in LEVELS}
@@ -218,74 +101,9 @@ LABELS = {(0.5, 4.0): "05_4", (4.0, 7.0): "4_7", (7.0, 13.0): "7_13", (13.0, 30.
 # (300 s, 128 s, 192 s); every per-epoch table has one row per ordinary epoch.
 ORDINARY_EPOCHS = {"64 Hz": 72, "256 Hz": 29, "64 Hz with missing samples": 45}
 
-# Each expected mismatch exactly as it is (Mismatch: values compared, finite here
-# and NaN in the reference package, NaN here and finite there, both finite and
-# outside the tolerance). Empty since step 6b. Measured at step 4 (f261855),
-# when 43 entries were frozen; the 35 that waited for step 5 were removed when
-# it was done (5b), and the 8 IBI summaries of step 6 (NaN here: no burst
-# detector) in 6b, when the bundled detector gave the reference package's
-# values; all pass since. NEURAL's values were frozen too (MISMATCH_VALUES), and
-# compared within the tolerance: a change that altered a count or a value
-# failed (ChangedMismatch) until both were updated with it. The mechanism is
-# kept, and tested with a planted entry (plant_a_mismatch).
-EXPECTED_MISMATCHES = {}
-# How many expected failures wait for each change (none since 6b; step 6 had 8,
-# step 5 37)
-EXPECTED_FAILURES_PER_CHANGE = {}
-
-
-def mismatch_signature(new, expected):
-    """Mismatch of two arrays of the same shape: the regression tolerance's
-    test (|new - expected| <= ATOL + RTOL * |expected|), NaN compared by place."""
-    new_nan, expected_nan = np.isnan(new), np.isnan(expected)
-    both = ~new_nan & ~expected_nan
-    outside = np.abs(new[both] - expected[both]) > ATOL + RTOL * np.abs(expected[both])
-    return Mismatch(int(new.size), int((expected_nan & ~new_nan).sum()), int((new_nan & ~expected_nan).sum()),
-                    int(outside.sum()))
-
-
-def differing(new, expected):
-    """The flat (C-order) indices where new and expected differ, as counted by
-    mismatch_signature: NaN on one side only, or both finite and outside the
-    tolerance."""
-    new, expected = np.ravel(new), np.ravel(expected)
-    new_nan, expected_nan = np.isnan(new), np.isnan(expected)
-    with np.errstate(invalid="ignore"):
-        outside = ~new_nan & ~expected_nan & (np.abs(new - expected) > ATOL + RTOL * np.abs(expected))
-    return np.flatnonzero((new_nan != expected_nan) | outside)
-
-
-# NEURAL's values for each expected mismatch, frozen with its signature: per
-# comparison, the shape of the array compared and, at each place where NEURAL's
-# value differs from the reference package's (differing), NEURAL's value (null:
-# NaN). Every other value equals the reference package's within the tolerance,
-# so these and the fixture hold all NEURAL's values. Measured at step 4
-# (f261855; the 35 entries of step 5 removed in 5b, the 8 of step 6 in 6b: no
-# entry left); remade by running this module with --write-mismatch-values.
-MISMATCH_VALUES_FILE = Path(__file__).parent / "neural_eeg_features_mismatch_values.json"
-MISMATCH_VALUES = {(c["input"], c["feature"], c["level"]): c
-                   for c in json.loads(MISMATCH_VALUES_FILE.read_text(encoding="utf-8"))["comparisons"]}
-
-
-def frozen_values(comparison, expected):
-    """The values NEURAL gave in this expected mismatch when it was frozen:
-    the reference package's (expected), with NEURAL's own where they differed
-    (MISMATCH_VALUES)."""
-    stored = MISMATCH_VALUES[comparison]
-    assert list(expected.shape) == stored["shape"], "%s: shape %s, frozen %s" % (comparison, expected.shape,
-                                                                                 stored["shape"])
-    values = np.array(expected, dtype=float).ravel()
-    values[np.asarray(stored["positions"], dtype=int)] = [np.nan if v is None else v for v in stored["values"]]
-    return values.reshape(expected.shape)
-
-
-def remaining_changes(case, feature, level):
-    """The changes not yet made that this comparison needs, in order ([]: it must pass)."""
-    return sorted(needs(feature, case) - DONE, key=ORDER.index)
-
 
 def cases():
-    """(case, feature, level) for every comparison, with its expected-failure mark."""
+    """(case, feature, level) for every comparison: plain tests, none an expected failure."""
     params = []
     for case, results in REFERENCE["results"].items():
         for feature, entry in results.items():
@@ -293,22 +111,10 @@ def cases():
                 if level not in entry:
                     continue
                 if level == "per_channel" and feature.startswith("IBI"):
-                    continue  # NEURAL returns the IBI features' summary only (no per-channel values)
-                remaining = remaining_changes(case, feature, level)
-                # A comparison with a known extractor failure expects only that failure
-                # (KnownExtractorFailure, matched exactly); any other one only a
-                # mismatch of its values (ReferenceMismatch, as frozen in
-                # EXPECTED_MISMATCHES), until its remaining changes are DONE. Any other
-                # exception, an AssertionError from NEURAL or from check_tables
-                # included, is a failure.
-                known = (case, feature) in KNOWN_FAILURES
-                raises = KnownExtractorFailure if known else ReferenceMismatch
-                marks = [pytest.mark.xfail(strict=True, raises=raises,
-                                           reason="until " + CHANGES[remaining[-1]] + "; needs "
-                                                  + ", ".join(remaining)
-                                                  + ("; generate_all_features fails (KNOWN_FAILURES)"
-                                                     if known else ""))] if remaining else []
-                params.append(pytest.param(case, feature, level, marks=marks, id="%s-%s-%s" % (case, feature, level)))
+                    # not among the 170: NEURAL's per-channel IBI values are compared with the
+                    # reference package's in tests/test_burst_detector.py (check_tables checks their layout)
+                    continue
+                params.append(pytest.param(case, feature, level, id="%s-%s-%s" % (case, feature, level)))
     return params
 
 
@@ -371,47 +177,45 @@ def test_the_missing_data_rule_is_the_default():
     assert NEURAL_parameters.NEURAL_parameters()["MISSING_DATA_RULE"] == MISSING_DATA_RULE
 
 
-def test_done_lists_known_changes():
-    assert DONE <= set(CHANGES)
-    for (case, feature), known in KNOWN_FAILURES.items():
-        assert feature in REFERENCE["results"][case] and known[-1] in CHANGES
+COMPARISON_TEST = "test_matches_the_reference_package"
+NOT_PLAIN = {"skip", "skipif", "xfail"}  # marks that would let a comparison not run, or not count
 
 
-def test_the_comparisons_are_the_frozen_170():
-    """The comparisons collected from the fixture are exactly MANIFEST: an
-    entry lost from the fixture (or one too many) fails here, instead of
-    leaving one comparison fewer."""
-    collected = [tuple(p.values) for p in cases()]
-    assert len(collected) == len(set(collected)), "a comparison collected twice"
+def comparison_items(items):
+    """The items of test_matches_the_reference_package (this file) among items."""
+    here = Path(__file__).resolve()
+    return [item for item in items
+            if getattr(item, "originalname", None) == COMPARISON_TEST and Path(item.path).resolve() == here]
+
+
+def test_the_scoreboard_is_the_170_comparisons(request, collected_items):
+    """What pytest actually collected of test_matches_the_reference_package
+    (every item, before -k, -m or --deselect leave any out; in a pytest-xdist
+    worker too): exactly the 170 comparisons of MANIFEST, by id and by value,
+    each once, none marked skip, skipif or xfail (each must run and pass); and
+    all 170 in the final selection of this run (request.session.items, after
+    -k, -m and --deselect). A comparison lost from the fixture, from cases() or
+    from the parametrize decorator, one too many, one marked, or one
+    deselected, fails here. Run alone by node id, it skips."""
+    items = comparison_items(collected_items)
+    if not items and any("::" in arg for arg in request.config.args):
+        pytest.skip("the comparisons were not collected: the node ids given select other tests")
     assert len(MANIFEST) == 170
-    missing, extra = sorted(MANIFEST - set(collected)), sorted(set(collected) - MANIFEST)
-    assert not missing and not extra, "not in the fixture: %s; not in MANIFEST: %s" % (missing, extra)
-
-
-def test_expected_failures_are_the_frozen_ones(monkeypatch):
-    """Which comparisons are expected failures, and why, is frozen: none since
-    step 6b (EXPECTED_MISMATCHES and KNOWN_FAILURES are empty, every change is
-    DONE). (A change to needs or DONE must change these too.) The marking is
-    kept and tested: with step 6 taken out of DONE, exactly the 8 IBI summaries
-    are marked, each a strict expected failure accepting only ReferenceMismatch
-    (so a planted comparison that passes is a strict XPASS, a failure)."""
-    assert set(ORDER) == DONE and EXPECTED_MISMATCHES == {} and EXPECTED_FAILURES_PER_CHANGE == {}
-    marked = {tuple(p.values) for p in cases() if p.marks}
-    known = {(case, feature, level) for case, feature in KNOWN_FAILURES for level in ("summary", "epochs")}
-    assert not known & set(EXPECTED_MISMATCHES)
-    frozen = set(EXPECTED_MISMATCHES) | known
-    assert marked == frozen, "expected failures not frozen: %s; frozen but expected to pass: %s" % (
-        sorted(marked - frozen), sorted(frozen - marked))
-    per_change = collections.Counter(remaining_changes(*comparison)[-1] for comparison in marked)
-    assert dict(per_change) == EXPECTED_FAILURES_PER_CHANGE
-
-    monkeypatch.setattr(sys.modules[__name__], "DONE", DONE - {"6"})
-    planted = {tuple(p.values): p.marks for p in cases() if p.marks}
-    assert set(planted) == {(case, f, "summary") for case in ("64 Hz", WITH_NAN) for f in IBI_FEATURES}
-    for marks in planted.values():
-        (mark,) = marks
-        assert mark.name == "xfail" and mark.kwargs["strict"] is True and mark.kwargs["raises"] is ReferenceMismatch
-        assert mark.kwargs["reason"] == "until " + CHANGES["6"] + "; needs 6"
+    expected = {"%s-%s-%s" % comparison: comparison for comparison in MANIFEST}
+    ids = [item.callspec.id if hasattr(item, "callspec") else item.name for item in items]
+    twice = sorted(i for i, n in collections.Counter(ids).items() if n > 1)
+    missing, extra = sorted(set(expected) - set(ids)), sorted(set(ids) - set(expected))
+    assert len(items) == 170 and not twice and not missing and not extra,         "%d collected; twice: %s; not collected: %s; not in MANIFEST: %s" % (len(items), twice, missing, extra)
+    for item in items:
+        values = tuple(item.callspec.params[name] for name in ("case", "feature", "level"))
+        assert values == expected[item.callspec.id], (item.callspec.id, values)
+    marked = sorted(item.callspec.id for item in items if {m.name for m in item.iter_markers()} & NOT_PLAIN)
+    assert not marked, "comparisons marked skip, skipif or xfail: %s" % marked
+    selected = {item.nodeid for item in comparison_items(request.session.items)}
+    deselected = sorted(item.callspec.id for item in items if item.nodeid not in selected)
+    assert not deselected, (
+        "%d scoreboard comparisons were deselected (-k/-m/--deselect); run without filters, or deselect "
+        "this guard too: %s" % (len(deselected), deselected[:5] + (["..."] if len(deselected) > 5 else [])))
 
 
 def test_reference_bands_are_the_defaults():
@@ -424,175 +228,14 @@ def test_reference_bands_are_the_defaults():
                 assert all((float(low), float(high)) in LABELS for low, high in entry["bands"].values())
 
 
-def test_mismatch_signature():
-    assert mismatch_signature(np.array([1, np.nan, 3, 4.0]), np.array([np.nan, 2, 3, 4.1])) == (4, 1, 1, 1)
-    within = np.array([1.0, 2.0 * (1 + 0.9 * RTOL)])
-    assert mismatch_signature(within, np.array([1.0, 2.0])) == (2, 0, 0, 0)
-
-
-def test_an_error_in_neural_is_never_an_expected_failure(monkeypatch):
-    """Not even an AssertionError raised inside NEURAL: an expected failure
-    accepts only ReferenceMismatch and KnownExtractorFailure."""
-    def failing(data, feat_set=None, **kwargs):
-        raise AssertionError("an assertion inside NEURAL")
-
-    monkeypatch.setattr(generate_all_features, "generate_all_features", failing)
-    with pytest.raises(ExtractorError) as raised:
-        neural_getter()("64 Hz", "spectral_power")
-    assert not isinstance(raised.value, AssertionError)
-    assert type(raised.value.__cause__) is AssertionError
-
-
-def test_a_known_failure_is_matched_exactly(monkeypatch):
-    """KNOWN_FAILURES is empty since step 5, but the mechanism is kept: a
-    planted entry turns exactly its error (type, message, and its cause's type,
-    message and function) into KnownExtractorFailure, for its own comparison
-    only; the same error elsewhere, or with another cause, is ExtractorError."""
-    assert KNOWN_FAILURES == {}
-
-    def planted_cause():
-        raise ZeroDivisionError("planted cause")
-
-    def failing(data, feat_set=None, **kwargs):
-        try:
-            planted_cause()
-        except ZeroDivisionError:
-            raise ValueError("Feature %s failed: ZeroDivisionError: planted cause" % feat_set[0])
-
-    monkeypatch.setattr(generate_all_features, "generate_all_features", failing)
-    entry = (ValueError, "Feature FD failed: ZeroDivisionError: planted cause", "planted_cause", ZeroDivisionError,
-             "planted cause", "6")
-    monkeypatch.setitem(KNOWN_FAILURES, ("64 Hz", "FD"), entry)
-    with pytest.raises(KnownExtractorFailure, match=r"^FD on 64 Hz, until step 6 "):
-        neural_getter()("64 Hz", "FD")
-    for case, feature in [("256 Hz", "FD"), ("64 Hz", "spectral_power")]:  # not listed
-        with pytest.raises(ExtractorError):
-            neural_getter()(case, feature)
-    monkeypatch.setitem(KNOWN_FAILURES, ("64 Hz", "FD"), entry[:4] + ("another cause", "6"))
-    with pytest.raises(ExtractorError):
-        neural_getter()("64 Hz", "FD")
-
-
-# A comparison that passes, made an expected mismatch for the self-tests below:
-# its outputs scaled by 1 + 1e-6 (all four summary values outside the tolerance,
-# the tables still consistent), frozen with that mismatch. It does not depend on
-# which changes are still to come.
-PLANTED = ("64 Hz", "spectral_power", "summary")
-
-
-def scaled(out, factor):
-    """generate_all_features' five outputs with every value multiplied by factor."""
-    per_epochs, names, feat_st, median_ch, median_all = out
-    return (np.asarray(per_epochs, dtype=float) * factor, list(names),
-            {key: np.asarray(value, dtype=float) * factor for key, value in feat_st.items()},
-            median_ch * factor, median_all * factor)
-
-
-def plant_a_mismatch(monkeypatch, neural):
-    """get(case, feature) giving PLANTED's scaled outputs, with PLANTED frozen
-    in EXPECTED_MISMATCHES and MISMATCH_VALUES as it now differs."""
-    case, feature, level = PLANTED
-    compare(*PLANTED, neural)  # passes as it is
-    out = scaled(neural(case, feature), 1 + 1e-6)
-
-    def get(c, f):
-        assert (c, f) == (case, feature)
-        return out
-
-    with pytest.raises(ReferenceMismatch) as raised:  # not frozen: a plain mismatch, a failure
-        compare(*PLANTED, get)
-    assert tuple(raised.value.signature) == (4, 0, 0, 4)
-    monkeypatch.setitem(EXPECTED_MISMATCHES, PLANTED, (4, 0, 0, 4))
-    monkeypatch.setitem(MISMATCH_VALUES, PLANTED, {"input": case, "feature": feature, "level": level, "shape": [4],
-                                                   "positions": [0, 1, 2, 3],
-                                                   "values": raised.value.new.ravel().tolist()})
-    return get
-
-
-def test_a_changed_mismatch_is_a_failure(monkeypatch, neural):
-    """An expected failure whose mismatch is not the frozen one fails
-    (ChangedMismatch, not an AssertionError)."""
-    get = plant_a_mismatch(monkeypatch, neural)
-    with pytest.raises(ReferenceMismatch):  # the frozen mismatch: what its expected failure accepts
-        compare(*PLANTED, get)
-    monkeypatch.setitem(EXPECTED_MISMATCHES, PLANTED, (4, 0, 0, 3))
-    with pytest.raises(ChangedMismatch, match=r"now Mismatch\(.*outside_tolerance=4\)"):
-        compare(*PLANTED, get)
-
-
-def test_changed_values_with_the_same_signature_are_a_failure(monkeypatch, neural):
-    """An expected failure whose values changed while its signature did not
-    (a differing value replaced by another differing one) fails: NEURAL's
-    values are frozen, not only their counts."""
-    get = plant_a_mismatch(monkeypatch, neural)
-    stored = MISMATCH_VALUES[PLANTED]
-    stored["values"][0] *= 1 + 10 * RTOL  # just outside the tolerance
-    with pytest.raises(ChangedMismatch, match="not the frozen ones"):
-        compare(*PLANTED, get)
-    stored["values"][0] /= 1 + 10 * RTOL
-    stored["values"][0] *= 1 + 0.5 * RTOL  # within it
-    with pytest.raises(ReferenceMismatch):
-        compare(*PLANTED, get)
-
-
-def test_mismatch_values_are_the_frozen_ones():
-    """MISMATCH_VALUES holds one entry per expected mismatch, and each
-    entry's places are as many as its signature counts (NaN where NEURAL's
-    value is NaN and the reference package's is not). None since step 6b: the
-    file's list of comparisons is empty, and the writer writes it so."""
-    assert set(MISMATCH_VALUES) == set(EXPECTED_MISMATCHES) == set()
-    # Read as text (any line endings: a checkout may convert them), and parsed.
-    text = MISMATCH_VALUES_FILE.read_text(encoding="utf-8")
-    assert text.endswith(', "comparisons": [\n]}\n') and json.loads(text)["comparisons"] == []
-    for comparison, stored in MISMATCH_VALUES.items():
-        signature = Mismatch(*EXPECTED_MISMATCHES[comparison])
-        positions = stored["positions"]
-        assert int(np.prod(stored["shape"])) == signature.values, comparison
-        assert positions == sorted(set(positions)) and 0 <= positions[0] and positions[-1] < signature.values
-        assert len(positions) == len(stored["values"]) == sum(signature[1:]), comparison
-        assert sum(v is None for v in stored["values"]) == signature.nan_here_finite_there, comparison
-        assert all(v is None or np.isfinite(v) for v in stored["values"]), comparison
-
-
-def measure_mismatch_values(get):
-    """MISMATCH_VALUES as NEURAL gives them now (get: neural_getter())."""
-    comparisons = []
-    for case, feature, level in EXPECTED_MISMATCHES:
-        try:
-            check(case, feature, level, get(case, feature))
-        except ReferenceMismatch as mismatch:
-            positions = differing(mismatch.new, mismatch.expected)
-            values = mismatch.new.ravel()[positions]
-            comparisons.append({"input": case, "feature": feature, "level": level,
-                                "shape": list(mismatch.new.shape), "positions": positions.tolist(),
-                                "values": [None if np.isnan(v) else float(v) for v in values]})
-        else:
-            raise AssertionError("%s, %s, %s matches the reference package" % (case, feature, level))
-    return comparisons
-
-
-def write_mismatch_values():
-    """Rewrite MISMATCH_VALUES_FILE from NEURAL as it is now, one comparison
-    per line."""
-    lines = [json.dumps(c, allow_nan=False) for c in measure_mismatch_values(neural_getter())]
-    head = json.dumps({"about": "This repository's NEURAL at its defaults, where its values differ from "
-                                "the reference package's (tests/test_neural_eeg_features_defaults.py, "
-                                "MISMATCH_VALUES)",
-                       "tolerance": {"rtol": RTOL, "atol": ATOL}})
-    body = ",\n".join(lines) + "\n" if lines else ""  # one comparison per line; no blank line if none
-    MISMATCH_VALUES_FILE.write_text(head[:-1] + ', "comparisons": [\n' + body + "]}\n", encoding="utf-8", newline="\n")
-
-
 # ---------------------------------------------------------------------------
 # This repository's NEURAL at its defaults
 # ---------------------------------------------------------------------------
 def neural_getter():
     """get(case, feature): generate_all_features at the defaults (params=None),
     one call per feature (feats_per_epochs holds only the last feature of a
-    call), each computed once. A failure listed in KNOWN_FAILURES is raised as
-    KnownExtractorFailure (each time it is asked for); any other error, an
-    AssertionError included, as ExtractorError, which no expected failure
-    accepts."""
+    call), each computed once. An error of generate_all_features fails the
+    comparison."""
     computed = {}
 
     def get(case, feature):
@@ -600,19 +243,10 @@ def neural_getter():
             x, rate = inputs.make_input(case)
             data = {"eeg_data": pd.DataFrame(x, columns=inputs.CHANNELS), "Fs": rate,
                     "ch_labels": list(inputs.CHANNELS)}
-            try:
-                with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
-                    warnings.simplefilter("ignore")
-                    computed[case, feature] = generate_all_features.generate_all_features(
-                        copy.deepcopy(data), feat_set=[feature])
-            except Exception as error:  # noqa: BLE001 - every error: known, or ExtractorError
-                known = known_failure(case, feature, error)
-                if known is None:
-                    raise ExtractorError("generate_all_features failed on %s, %s: %s: %s"
-                                         % (case, feature, type(error).__name__, error)) from error
-                computed[case, feature] = known
-        if isinstance(computed[case, feature], KnownExtractorFailure):
-            raise computed[case, feature]
+            with warnings.catch_warnings(), contextlib.redirect_stdout(io.StringIO()):
+                warnings.simplefilter("ignore")
+                computed[case, feature] = generate_all_features.generate_all_features(
+                    copy.deepcopy(data), feat_set=[feature])
         return computed[case, feature]
 
     return get
@@ -643,15 +277,11 @@ def epoch_rows(starts, rate):
 
 
 def close(new, expected, what):
-    """The values within the tolerance, else ReferenceMismatch with its
-    signature. Shapes must be equal: a different shape is a plain
-    AssertionError (a layout error, never an expected failure)."""
+    """The values within the tolerance, NaN in the same places. Shapes must be
+    equal."""
     new, expected = np.asarray(new, dtype=float), neural_outputs.to_array(expected)
     assert new.shape == expected.shape, "%s: shape %s, reference %s" % (what, new.shape, expected.shape)
-    try:
-        np.testing.assert_allclose(new, expected, rtol=RTOL, atol=ATOL, equal_nan=True, err_msg=what)
-    except AssertionError as error:
-        raise ReferenceMismatch(what, mismatch_signature(new, expected), str(error), new, expected) from None
+    np.testing.assert_allclose(new, expected, rtol=RTOL, atol=ATOL, equal_nan=True, err_msg=what)
 
 
 def same(new, expected, what):
@@ -677,8 +307,7 @@ def check_tables(out, feature, columns, n_channels, n_epochs, rule=MISSING_DATA_
     exactly its columns, rows and dimensions (columns, n_channels and n_epochs
     from the caller, written out), and the summaries agreeing with the tables
     they come from, by the medians of the missing-data rule the call used
-    (rule; default: the default's). A plain AssertionError: never an expected
-    failure (only the values may differ from the reference package's)."""
+    (rule; default: the default's). Raises AssertionError."""
     per_epochs, names, feat_st, median_ch, median_all = out
     # the complete set of bands: exactly the reference's, no more, no fewer
     assert names == columns, "NEURAL's columns %s, the reference's bands %s" % (names, columns)
@@ -694,11 +323,20 @@ def check_tables(out, feature, columns, n_channels, n_epochs, rule=MISSING_DATA_
     group = feature.split("_")[0]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)  # all-NaN slices
-        if group in ("connectivity", "IBI"):
+        if group == "IBI":
+            assert np.isnan(epoch_table).all(), "IBI per epoch: NEURAL has none"
+            if rule == "original":
+                assert np.size(per_epochs) == 0, "feats_per_epochs for %s: shape %s" % (feature, np.shape(per_epochs))
+                return
+            # with the reference rule each channel's value for the whole recording (one "epoch"),
+            # and the summary the median of the finite ones
+            values = np.asarray(per_epochs, dtype=float)
+            assert values.shape == (n_channels, 1, len(columns)), "feats_per_epochs for %s: shape %s" % (
+                feature, values.shape)
+            same(summary, finite_median(values[:, 0, :], 0), "feat_st and the channels of feats_per_epochs")
+        elif group == "connectivity":
             assert np.size(per_epochs) == 0, "feats_per_epochs for %s: shape %s" % (feature, np.shape(per_epochs))
-            if group == "IBI":
-                assert np.isnan(epoch_table).all(), "IBI per epoch: NEURAL has none"
-            elif rule == "reference":  # the summary: the median of the finite per-epoch values
+            if rule == "reference":  # the summary: the median of the finite per-epoch values
                 same(summary, finite_median(epoch_table, 0), "feat_st and the epochs of feats_median_ch")
             else:  # the summary: the median of the per-epoch values, NaN epochs left out
                 same(summary, np.nanmedian(epoch_table, axis=0), "feat_st and the epochs of feats_median_ch")
@@ -720,35 +358,9 @@ def check_tables(out, feature, columns, n_channels, n_epochs, rule=MISSING_DATA_
             same(summary, np.nanmedian(np.nanmedian(cube, axis=1), axis=0), "feat_st and feats_per_epochs")
 
 
-def compare(case, feature, level, get):
-    """check one comparison; a mismatch of an expected failure must be its
-    frozen one, else ChangedMismatch: the same signature (EXPECTED_MISMATCHES)
-    and NEURAL's values the frozen ones (MISMATCH_VALUES) within the
-    tolerance, NaN in the same places."""
-    try:
-        check(case, feature, level, get(case, feature))
-    except ReferenceMismatch as mismatch:
-        comparison = (case, feature, level)
-        frozen = EXPECTED_MISMATCHES.get(comparison)
-        if frozen is None:
-            raise
-        if tuple(mismatch.signature) != tuple(frozen):
-            raise ChangedMismatch("%s, %s, %s: the values differ other than frozen in EXPECTED_MISMATCHES: "
-                                  "now %s, frozen %s (update it and MISMATCH_VALUES if the change is intended)"
-                                  % (case, feature, level, mismatch.signature, Mismatch(*frozen))) from mismatch
-        try:
-            np.testing.assert_allclose(mismatch.new, frozen_values(comparison, mismatch.expected), rtol=RTOL,
-                                       atol=ATOL, equal_nan=True)
-        except AssertionError as error:
-            raise ChangedMismatch("%s, %s, %s: NEURAL's values are not the frozen ones (MISMATCH_VALUES), "
-                                  "although the signature is (update both if the change is intended)\n%s"
-                                  % (case, feature, level, error)) from mismatch
-        raise
-
-
 @pytest.mark.parametrize("case, feature, level", cases())
 def test_matches_the_reference_package(case, feature, level, neural):
-    compare(case, feature, level, neural)
+    check(case, feature, level, neural(case, feature))
 
 
 def check(case, feature, level, out, rule=MISSING_DATA_RULE):
@@ -830,9 +442,3 @@ def test_the_filter_is_the_written_out_one(case):
         for band in [(0.5, 4), (4, 7), (7, 13), (13, 30), (0.5, 30), (1, 20)]:
             assert_same_bits(utils.bandpass_recording(x[:, channel], rate, *band),
                              reference_style_bandpass(x[:, channel], rate, *band))
-
-
-if __name__ == "__main__":
-    if sys.argv[1:] != ["--write-mismatch-values"]:
-        sys.exit("usage: python tests/test_neural_eeg_features_defaults.py --write-mismatch-values")
-    write_mismatch_values()

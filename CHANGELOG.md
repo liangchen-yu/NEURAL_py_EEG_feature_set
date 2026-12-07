@@ -31,7 +31,7 @@ calculation are rejected before any epoch with a `ValueError` naming them, and a
 feature's calculation names the feature and the error. The IBI features are computed with the
 reference package's burst detector and IBI summaries, bundled with its author's permission; they
 need EEG sampled at exactly 64 Hz, and at any other rate a request with an IBI feature, a default
-call included, raises `ValueError`.
+call included, raises `ValueError`; each channel's IBI values are returned in `feats_per_epochs`.
 With the original settings passed as `params`, the results are those described above: the
 original settings restore the original's settings, not its exact outputs, as the corrections
 above (removed features, bias-corrected moments, independent band bins, complete epochs only)
@@ -250,8 +250,9 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   generator hash). Made once by `tests/make_reference_neural_eeg_features.py` in the reference
   package's environment; the tests need only the file. `tests/test_neural_eeg_features_defaults.py`
   compares this NEURAL at its defaults with them, per feature, input and level (summary, per
-  channel, per epoch); each comparison that cannot pass yet is a strict expected failure naming
-  the change that will make it pass (3c-3f, steps 4-6). Existing reference files unchanged.
+  channel, per epoch); each comparison that could not pass yet was a strict expected failure
+  naming the change that would make it pass (3c-3f, steps 4-6; none since 6b, and the mechanism
+  was removed in the wrap-up, below). Existing reference files unchanged.
 - **rEEG at the reference package's defaults** (3c): **default rEEG values change.**
   - One band, 1-20 Hz (`params['rEEG']['freq_bands'] = [1, 20]`; before: the four common
     bands), so a default call has 59 columns instead of 74 (`rEEG_<feature>__1_20`).
@@ -454,7 +455,9 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   fails. Every returned table is checked first (columns with written-out labels, rows,
   dimensions, the summaries agreeing with each other), and the 170 comparisons and the 45
   expected failures are written out, so a level lost from the fixture fails a test. Details in
-  `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 6 ("Strictness since the audit").
+  `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 6 ("Strictness since the audit"). The
+  expected-failure part was removed in the wrap-up (below); the table checks and the written-out
+  comparisons stay.
 - **The reference package's missing-data rules, selectable** (5a; no output changes: the default
   stayed the original rules until 5b, below).
   - New `params['MISSING_DATA_RULE']`: `'reference'` or `'original'` (the default in 5a; since 5b
@@ -613,8 +616,8 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   - Runtime at the defaults: about 2.5 to 2.9 times that at the original settings, depending on
     recording length and machine (here 2.7 times for 5 min, 2.5 times for 60 min).
   - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 15.
-- **The reference package's burst detector bundled** (6a; no output changes: nothing uses it
-  yet). `src/NEURAL_py_EEG/_burst_detector/` (private) holds the burst detector and IBI summaries
+- **The reference package's burst detector bundled** (6a; no output changes by itself: used from
+  6b, below). `src/NEURAL_py_EEG/_burst_detector/` (private) holds the burst detector and IBI summaries
   of neural_eeg_features 0.6.1, bundled with its author's permission, with the numerical code
   unchanged: `detect_bursts` (one bipolar channel in microvolts at exactly 64 Hz; annotations,
   scores and the filters' metadata) and `compute_ibi_features`; the stored filter coefficients
@@ -629,9 +632,9 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     `pyproject.toml`, so the wheel and the sdist carry them) and in the README.
   - `.gitattributes`: the stored-filter JSON is never converted to other line endings (its
     SHA-256 is checked), the NPZ is binary.
-  - `generate_all_features` and `IBI_features.main_IBI` are unchanged: the IBI features still
-    need the separate py_burst_detector package and are NaN without it (step 6b switches them).
-    The defaults and the original settings are unchanged.
+  - `generate_all_features` and `IBI_features.main_IBI` were unchanged in 6a: the IBI features
+    still needed the separate py_burst_detector package and were NaN without it (6b switched them,
+    below). The defaults and the original settings were unchanged.
   - `tests/test_burst_detector.py`: the bundled files (SHA-256 of the modules and resources,
     the stored filters, the licence files and packaging metadata), the stored filters used
     without any filter designed, values frozen from the reference package (annotations,
@@ -667,15 +670,16 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     no longer printed. Every other output is unchanged (369 calls on 14 synthetic recordings
     compared with the previous commit: only the IBI summaries, the message and the rate error
     differ); with the original settings every output, printed text and warning is identical. The IBI
-    columns keep their names and positions; their `feats_median_ch` columns stay NaN, and they add
-    nothing to `feats_per_epochs`.
+    columns keep their names and positions; their `feats_median_ch` columns stay NaN, and in 6b
+    they added nothing to `feats_per_epochs` (each channel's values since the wrap-up, below).
   - Each call classifies every channel once, whichever IBI features are requested: request them
     together. Runtime at the defaults (plain Python, no Numba): 3.1 s for 5 min of 8 channels at
     64 Hz and 38.6 s for 60 min, about 4.8 s per channel-hour; one IBI feature takes as long as
     four. A default call takes about 1.44 times as long as the 19 other features alone.
   - Tests: all 170 comparisons with the reference package's fixtures pass, none an expected
-    failure; `tests/neural_eeg_features_mismatch_values.json` has no comparison left, and the
-    expected-failure mechanisms stay, tested with entries planted in memory. 4 new tests in
+    failure; `tests/neural_eeg_features_mismatch_values.json` had no comparison left, and the
+    expected-failure mechanisms stayed in 6b, tested with entries planted in memory (removed in the
+    wrap-up, below). 4 new tests in
     `tests/test_burst_detector.py` (each channel classified once and summarised, the median, the
     request subsets and channel selection; the reference values through `generate_all_features`;
     the 64 Hz and infinity checks before any work; the original rule's `main_IBI`, with a stand-in
@@ -688,6 +692,34 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     frozen again, the bundled code unchanged.
   - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 17 (and section 16 for the
     CI fix).
+- **Wrap-up before review**: each channel's IBI values returned, the tests' unused expected-failure
+  mechanism removed, the tests run in parallel, and the built package checked in CI. **With the
+  reference rule, `feats_per_epochs` changes for a call whose last per-channel feature is an IBI
+  feature (a default call, an IBI-only call)**; nothing else changes.
+  - Each channel's IBI values: with `params['MISSING_DATA_RULE'] = 'reference'` (the default),
+    `feats_per_epochs` holds each channel's value of every IBI feature of the call, channels x 1 x
+    the IBI columns in the order of `feat_pd_names` (the whole recording as the one epoch), as the
+    reference package's `extract_features` per-channel rows. Before: the values were computed for
+    the summary and not returned; an IBI-only call gave an empty `feats_per_epochs`, a default call
+    that of `rEEG_asymmetry`. `feats_median_ch` keeps one row per epoch, and its IBI columns stay
+    NaN. With `'original'` nothing changes. Tested bit for bit against the reference package on
+    three synthetic 64 Hz recordings of 3 and 4 channels (values frozen from it, and its
+    `extract_features` when it is present). The committed app never requests IBI: no change there.
+  - Tests: the expected-failure mechanism of `tests/test_neural_eeg_features_defaults.py`, unused
+    since 6b (the change registry, `EXPECTED_MISMATCHES`, `KNOWN_FAILURES`, the strict marks and
+    `tests/neural_eeg_features_mismatch_values.json`, deleted), is removed with its 8 tests; the
+    170 comparisons are plain tests, and a new test checks that exactly those 170 are collected.
+  - pytest-xdist is a dev dependency, and `pytest` runs the tests in parallel (`-n auto --dist
+    worksteal` in `pyproject.toml`); `pytest -n 0` runs them in one process. The workers' regression
+    table and filter tolerance report are collected in `tests/conftest.py`. One test runs its
+    overlap-99 cases on 20 s of its input instead of 130 s (`tests/test_numpy_numbers.py`).
+    5,747 tests: 916 s in one process, 127 s in parallel on a 24-core machine.
+  - CI: a new step in each of the 4 jobs builds the sdist and the wheel from it, installs the wheel
+    into a new virtual environment, and checks it with `python -I` from outside the checkout
+    (`tests/check_installed_package.py`: imported from site-packages, the burst detector's two
+    resources read as package data, `detect_bursts` on a synthetic 64 Hz recording, the licence
+    files).
+  - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 18.
 
 ### Output changes
 - `spectral_diff` (default feature set): fix ported from the MATLAB NEURAL, MATLAB commit
@@ -718,7 +750,8 @@ ported one at a time; each is listed, with before, after, reason and verificatio
 - Package metadata moved from `setup.cfg` (removed) to the `[project]` table of `pyproject.toml`
   (build backend setuptools >= 77). The dependencies are declared there: Python >= 3.14,
   numpy >= 2.4.6, scipy >= 1.18.0, pandas >= 2.3.3 (pandas 3 supported), mne >= 1.13.2,
-  matplotlib >= 3.10.8, pyedflib >= 0.1.42. pytest is in the `dev` dependency group.
+  matplotlib >= 3.10.8, pyedflib >= 0.1.42. pytest and pytest-xdist (parallel test runs) are in
+  the `dev` dependency group.
 - `utils.save_pd_as_edf` uses the pyedflib header key `sample_frequency` instead of `sample_rate`,
   which pyedflib 0.1.41 and later refuse (same meaning).
 
