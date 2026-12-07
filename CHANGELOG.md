@@ -719,6 +719,8 @@ ported one at a time; each is listed, with before, after, reason and verificatio
     (`tests/check_installed_package.py`: imported from site-packages, the burst detector's two
     resources read as package data, `detect_bursts` on a synthetic 64 Hz recording, the licence
     files).
+  - Proposed, not done: removing the three `'original'` switches after the review (the end of
+    `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, "Proposal: remove the 'original' switches").
   - Details in `docs/CHANGES_vs_neural_eeg_features_0.6.1.md`, section 18.
 
 ### Output changes

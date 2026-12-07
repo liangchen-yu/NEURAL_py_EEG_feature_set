@@ -51,7 +51,7 @@ the corrections of rows 1-4 still apply.
 1. The copyright line for the 0.6.1 additions to the bundled detector: the modules, `NOTICE`,
    `licenses/burst-detector.txt` and the README carry `Copyright (c) 2019, John M. O'Toole,
    University College Cork`, the line your package ships for the detector (section 16).
-2. Keeping the three `'original'` switches (the regression tests against the original need them).
+2. Removing the three `'original'` switches after your review: see the proposal at the end.
 3. Pair labels with `_` (the fork's montage writes `C3_O1`), read with your rules (section 14).
 4. A constant channel beside noise: your exact-zero check leaves its correlation at rounding noise,
    not NaN, in both packages; a relative threshold would be yours to set (section 14, "Review").
@@ -3686,3 +3686,50 @@ Open, to be confirmed:
   13). With step d it is 2.7 and 2.5 times (section 15). These ratios are for the 19 features
   without IBI. The IBI features (step 6b) add 3.1 s for 5 min and 38.6 s for 60 min of 8 channels
   (plain Python), about 1.44 times the time of the 19 others (section 17).
+
+## Proposal: remove the 'original' switches
+
+This proposes dropping a supported compatibility option: the documented `'original'` settings.
+
+**Why.** Adopting your package as the reference (agreed 25 Nov) set the defaults; it did not
+establish that nobody uses the documented `'original'` options. They are three switches
+(`FILTER_RULE`, `HOP_RULE`, and `MISSING_DATA_RULE` with `EPOCH_IGNORE_PRC_NANS = 50`), passed
+together by `original_settings()`. In this repository they serve the regression tests that compare
+with the original NEURAL's stored outputs, and some tests that exercise the original paths directly
+(for example `test_the_original_rule_keeps_main_ibi` in `tests/test_burst_detector.py`, for
+`main_IBI`). Even in the regression tests they restore the original's settings, not its exact
+outputs, because the corrections of rows 1-4 always apply.
+
+**What removing them involves.**
+
+- Delete the three switches and the original code paths: the filter, the hops, the missing-data
+  handling, the flat-channel values, the pairs and the IBI path (`main_IBI`).
+- Record the regression tests' expected outputs again at the reference defaults, so that their
+  broad coverage (artefacts, edge cases, EDF export, all features in one call) is kept.
+- The scoreboard (170 of 170) stays the check against your package.
+
+The outputs recorded again would come from this fork itself: they would guard against future
+changes, not be an independent check, as the original NEURAL's outputs are now.
+
+The tests and CI would change as follows:
+
+- CI regenerates the regression fixtures on each runner with the original NEURAL and runs a
+  separate drift check against the committed ones (`.github/workflows/tests.yml`): both would be
+  replaced or removed.
+- Some regression cases need other inputs or settings: the 120 s edge-case recordings
+  (`tests/edge_cases.py`) are shorter than the 128 s rEEG window of the reference defaults.
+- The all-features regression test (`test_all_features_in_one_call_match` in
+  `tests/test_regression.py`) covers the 19 non-IBI features; that is the coverage kept. IBI stays
+  covered by the scoreboard and the burst detector's tests.
+- Tests that exercise the original paths directly would be removed with those paths.
+
+This is one separate step of its own, touching the library, the tests and CI.
+
+**What it gains.** One code path, simpler settings, fewer and faster tests, and no combinations of
+mixed rules.
+
+**When.** After your review, as one separate step, so that the code does not change while you
+review it.
+
+**The question.** OK to remove them? If you would rather keep them for comparison, they stay as
+they are.
