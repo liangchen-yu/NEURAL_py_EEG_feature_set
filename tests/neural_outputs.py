@@ -34,11 +34,155 @@ def feature_group(feature):
 
 
 def non_ibi_features():
-    """NEURAL's list of all features, without the IBI ones (26 features)."""
+    """NEURAL's list of all features, without the IBI ones: 26 in the original
+    NEURAL (which made the reference files), 19 in this repository."""
     from NEURAL_py_EEG import NEURAL_parameters
 
     return [feature for feature in NEURAL_parameters.NEURAL_parameters()["FEATURE_SET_ALL"]
             if feature_group(feature) != "IBI"]
+
+
+# ---------------------------------------------------------------------------
+# Features removed to match neural_eeg_features 0.6.1
+# ---------------------------------------------------------------------------
+# The reference files (made by the original NEURAL) still hold these 7
+# features; this repository no longer computes them, so the tests drop them
+# from the reference values they load (without_removed_features). Written out
+# here, not read from NEURAL, so that make_reference.py and the tests do not
+# depend on the code under test for this list.
+REMOVED_FEATURES = (
+    "amplitude_total_power",
+    "amplitude_SD",
+    "rEEG_mean",
+    "rEEG_width",
+    "rEEG_SD",
+    "connectivity_coh_max",
+    "connectivity_coh_freqmax",
+)
+
+
+def original_settings():
+    """The settings of the original NEURAL (commit 78c9425), written out here
+    as its NEURAL_parameters() makes them, not read from this repository's
+    NEURAL. The reference files in tests/data were made with these settings
+    (the original's defaults), so the tests pass them to this repository's
+    generate_all_features (params) and feature functions explicitly: the
+    comparisons stay at the original settings when this repository's
+    defaults change to those of neural_eeg_features 0.6.1.
+
+    One difference: FEATURE_SET_ALL leaves out the 7 REMOVED_FEATURES (the
+    original lists 30 names, this repository accepts 23). Each call returns a
+    new dictionary. Like the original, the four groups' 'freq_bands' are the
+    same list as FREQ_BANDS."""
+    params = dict()
+    params['LP_fc'] = 30
+    params['Fs_new'] = 64
+    params['EEG_DATA_DIR'] = ''
+    params['EEG_DATA_DIR_CSV'] = ''
+    params['BI_MONT'] = [['F4', 'C4'], ['F3', 'C3'], ['C4', 'T4'], ['C3', 'T3'], ['C4', 'Cz'], ['Cz', 'C3'],
+                         ['C4', 'O2'], ['C3', 'O1']]
+    params['REMOVE_ART'] = 1
+    params['ART_HIGH_VOLT'] = 1500
+    params['ART_TIME_COLLAR'] = 10
+    params['ART_DIFF_VOLT'] = 200
+    params['ART_DIFF_TIME_COLLAR'] = 0.5
+    params['ART_DIFF_MIN_TIME'] = 0.1
+    params['ART_ELEC_CHECK'] = 1
+    params['ART_REF_LOW_CORR'] = 0.15
+    params['FILTER_REPLACE_ARTEFACTS'] = 'nans'
+    for group in ('amplitude', 'rEEG', 'connectivity', 'FD'):
+        params[group] = {'FILTER_REPLACE_ARTEFACTS': params['FILTER_REPLACE_ARTEFACTS']}
+    params['FEATURE_SET_ALL'] = [name for name in ORIGINAL_FEATURE_SET_ALL if name not in REMOVED_FEATURES]
+    params['FREQ_BANDS'] = [[0.5, 4], [4, 7], [7, 13], [13, 30]]
+    params['spectral'] = dict()
+    params['spectral']['method'] = 'PSD'
+    params['spectral']['L_window'] = 2
+    params['spectral']['window_type'] = 'hamm'
+    params['spectral']['overlap'] = 50
+    params['spectral']['n_fft'] = None  # a setting this repository added: an FFT as long as the window
+    params['spectral']['freq_bands'] = params['FREQ_BANDS']
+    params['spectral']['total_freq_bands'] = [params['FREQ_BANDS'][0][0], params['FREQ_BANDS'][-1][-1]]
+    params['spectral']['SEF'] = 0.95
+    params['FD']['method'] = 'higuchi'
+    params['FD']['freq_bands'] = [params['FREQ_BANDS'][0][0], params['FREQ_BANDS'][-1][-1]]
+    params['FD']['qmax'] = 6
+    params['amplitude']['freq_bands'] = params['FREQ_BANDS']
+    params['rEEG']['L_window'] = 2
+    params['rEEG']['window_type'] = 'rect'
+    params['rEEG']['overlap'] = 0
+    params['rEEG']['APPLY_LOG_LINEAR_SCALE'] = 0
+    params['rEEG']['freq_bands'] = params['FREQ_BANDS']
+    # Settings this repository added (the original has no such keys), set to
+    # the original's behaviour: rEEG on the ordinary epochs.
+    params['rEEG']['EPOCH_LENGTH'] = None
+    params['rEEG']['EPOCH_OVERLAP'] = None
+    params['connectivity']['method'] = 'bartlett-PSD'
+    params['connectivity']['freq_bands'] = params['FREQ_BANDS']
+    params['connectivity']['L_window'] = 8
+    params['connectivity']['overlap'] = 75
+    params['connectivity']['window_type'] = 'hamm'
+    params['connectivity']['n_fft'] = None  # a setting this repository added, as the spectral one
+    params['connectivity']['coherence_zero_level'] = 'analytic'
+    params['connectivity']['coherence_zero_alpha'] = 0.05
+    params['connectivity']['coherence_surr_iter'] = 500
+    params['EPOCH_LENGTH'] = 64
+    params['EPOCH_OVERLAP'] = 50
+    params['EPOCH_IGNORE_PRC_NANS'] = 50
+    params['HOP_RULE'] = 'original'  # a setting this repository added: the original's hops
+    params['FILTER_RULE'] = 'original'  # a setting this repository added: the original's filters
+    params['MISSING_DATA_RULE'] = 'original'  # a setting this repository added: the original's NaN handling
+    return params
+
+
+# The groups whose features filter: generate_all_features gives them the filter
+# rule (this repository's NEURAL_parameters.FILTER_GROUPS, written out here).
+FILTER_GROUPS = ('amplitude', 'FD', 'rEEG', 'connectivity')
+# The groups computed per epoch: generate_all_features gives them the
+# missing-data rule (NEURAL_parameters.MISSING_DATA_GROUPS, written out here).
+MISSING_DATA_GROUPS = ('spectral', 'FD', 'amplitude', 'rEEG', 'connectivity')
+
+
+def original_group(group):
+    """One group of original_settings(), for calling its feature function
+    directly: generate_all_features gives a group the hop rule of the settings,
+    the groups that filter the filter rule, and those computed per epoch the
+    missing-data rule (NEURAL_parameters.group_settings); a direct call must
+    do so itself."""
+    params = original_settings()
+    settings = dict(params[group], HOP_RULE=params['HOP_RULE'])
+    if group in FILTER_GROUPS:
+        settings['FILTER_RULE'] = params['FILTER_RULE']
+    if group in MISSING_DATA_GROUPS:
+        settings['MISSING_DATA_RULE'] = params['MISSING_DATA_RULE']
+    return settings
+
+
+# The original's FEATURE_SET_ALL (commit 78c9425), in its order: 30 names.
+ORIGINAL_FEATURE_SET_ALL = (
+    "spectral_power", "spectral_relative_power", "spectral_flatness", "spectral_diff", "spectral_entropy",
+    "spectral_edge_frequency", "FD", "amplitude_total_power", "amplitude_SD", "amplitude_skew",
+    "amplitude_kurtosis", "amplitude_env_mean", "amplitude_env_SD", "connectivity_BSI", "connectivity_corr",
+    "connectivity_coh_mean", "connectivity_coh_max", "connectivity_coh_freqmax", "rEEG_mean", "rEEG_median",
+    "rEEG_lower_margin", "rEEG_upper_margin", "rEEG_width", "rEEG_SD", "rEEG_CV", "rEEG_asymmetry",
+    "IBI_length_max", "IBI_length_median", "IBI_burst_prc", "IBI_burst_number",
+)
+
+
+def is_removed_feature(key):
+    """True for a removed feature's name, or a key that starts with it and a
+    comma (e.g. "rEEG_SD, tuke window")."""
+    return any(key == name or key.startswith(name + ",") for name in REMOVED_FEATURES)
+
+
+def without_removed_features(tree):
+    """A copy of tree (reference values as loaded from JSON) without the
+    dictionary entries of the removed features, at any depth."""
+    if isinstance(tree, dict):
+        return {key: without_removed_features(value) for key, value in tree.items()
+                if not is_removed_feature(key)}
+    if isinstance(tree, list):
+        return [without_removed_features(item) for item in tree]
+    return tree
 
 
 # ---------------------------------------------------------------------------
@@ -101,9 +245,48 @@ def preprocessed_summary(data_dict):
     }
 
 
-def compute_features(data_dict, features):
-    """One call of NEURAL's generate_all_features for the given features.
-    Returns NEURAL's outputs split per feature:
+def check_outputs(outputs, features, columns):
+    """generate_all_features' whole outputs for a request of features, before
+    they are split per feature: columns gives each feature's column names, as
+    stored with the reference values (not taken from the code under test).
+    The names are exactly those, in the order requested (features must be
+    requested in the order of FEATURE_SET_ALL, NEURAL's order); feats_median_all
+    has them all and one row; feats_median_ch the first 98 of them (NEURAL's
+    slice), one row per row of feats_per_epochs' epochs; feat_st exactly the
+    features requested, each a 1-D float array with one value per column
+    (checked as returned, before any conversion); feats_per_epochs, if
+    there is a per-channel feature, [channels][epochs][columns of the last
+    one]. Raises AssertionError."""
+    per_epochs, names, feat_st, median_ch, median_all = outputs
+    expected = [name for feature in features for name in columns[feature]]
+    assert list(names) == expected, "column names %s, expected %s" % (list(names), expected)
+    assert list(median_all.columns) == expected and median_all.shape == (1, len(expected)), (
+        "feats_median_all: shape %s, columns %s" % (median_all.shape, list(median_all.columns)))
+    assert list(median_ch.columns) == expected[:98], "feats_median_ch columns %s" % list(median_ch.columns)
+    assert sorted(feat_st) == sorted(features) and len(feat_st) == len(features), (
+        "feat_st holds %s, requested %s" % (list(feat_st), list(features)))
+    for feature in features:
+        value = feat_st[feature]  # as returned: a 1-D float array, one value per column (a one-band feature too)
+        assert isinstance(value, np.ndarray) and value.dtype.kind == "f", (
+            "feat_st[%r]: %s, not a float array" % (feature, type(value).__name__))
+        assert value.shape == (len(columns[feature]),), "feat_st[%r]: shape %s" % (feature, value.shape)
+    per_channel_features = [f for f in features if feature_group(f) != "connectivity"]
+    cube = np.asarray(per_epochs, dtype=float)
+    if per_channel_features:
+        assert cube.ndim == 3 and cube.shape[1:] == (median_ch.shape[0], len(columns[per_channel_features[-1]])), (
+            "feats_per_epochs: shape %s, %d epochs" % (cube.shape, median_ch.shape[0]))
+    else:
+        assert cube.size == 0, "feats_per_epochs for connectivity features only: shape %s" % (cube.shape,)
+
+
+def compute_features(data_dict, features, params=None, columns=None):
+    """One call of NEURAL's generate_all_features for the given features, with
+    the settings params (this repository's generate_all_features(...,
+    params=params)); params=None makes the call without it, as
+    make_reference.py does for the original NEURAL, which has no params and
+    uses its own defaults (original_settings). columns: each feature's
+    expected column names; if given, the whole outputs are checked first
+    (check_outputs). Returns NEURAL's outputs split per feature:
       columns           NEURAL's column names, one per frequency band
       feats_median_all  median over channels and epochs (the usual summary)
       feat_st           NEURAL's feat_st dictionary entry (also a summary)
@@ -117,9 +300,11 @@ def compute_features(data_dict, features):
     from NEURAL_py_EEG import generate_all_features
 
     data = copy.deepcopy(data_dict)  # every call starts from the same data
-    per_epochs, names, feat_st, median_ch, median_all = generate_all_features.generate_all_features(
-        data, feat_set=list(features)
-    )
+    settings = {} if params is None else {"params": params}
+    outputs = generate_all_features.generate_all_features(data, feat_set=list(features), **settings)
+    if columns is not None:
+        check_outputs(outputs, features, columns)
+    per_epochs, names, feat_st, median_ch, median_all = outputs
     result = {}
     for feature in features:
         columns = [name for name in names if name.startswith(feature + "__")]
@@ -253,27 +438,69 @@ def compare_tree(new, reference, case, group, where=""):
 
 
 # ---------------------------------------------------------------------------
-# spectral_diff: a fix taken from the MATLAB NEURAL after the original
+# Fixes after the original: values of the original plus one fix
 # ---------------------------------------------------------------------------
-# This repository's spectral_diff has the one-line fix of MATLAB commit
-# a279ddd (2020-04-23). make_reference.py also runs the original NEURAL with
-# only that line changed, and stores its spectral_diff values in each
-# reference file under FIX_SECTION, at the same places as in the rest of the
-# file. The tests compare spectral_diff with those values and every other
-# output with the original's. tests/test_spectral_diff_fix.py checks that the
-# fixed spectral_diff itself is right.
+# Some features of this repository deliberately differ from the original.
+# For each such fix, make_reference.py also runs the original NEURAL with only
+# that fix applied (in memory) and stores the fixed features' values in each
+# reference file, in a section of their own, at the same places as in the rest
+# of the file. The tests compare those features with their fix section and
+# every other output with the original's (with_fixes).
+#
+# spectral_diff: the one-line fix of MATLAB commit a279ddd (2020-04-23);
+# tests/test_spectral_diff_fix.py checks that the fixed spectral_diff is right.
 FIXED_FEATURE = "spectral_diff"
 FIX_SECTION = "with_matlab_fix_a279ddd"
 
+# amplitude_skew and amplitude_kurtosis: the bias-corrected definitions of
+# neural_eeg_features 0.6.1; tests/test_amplitude_moments.py checks them.
+MOMENTS_FEATURES = ("amplitude_skew", "amplitude_kurtosis")
+MOMENTS_SECTION = "with_neural_eeg_features_0.6.1_moments"
 
-def fixed_feature_places(tree, path=()):
-    """Paths of the dictionary keys that name spectral_diff ("spectral_diff",
-    or e.g. "spectral_diff, tuke window")."""
+# spectral_power and spectral_relative_power: the band-bin rule of
+# neural_eeg_features 0.6.1 (each band an independent closed interval);
+# tests/test_band_bins.py checks it. Only these two features: the other
+# features that select bins by band (spectral_flatness, spectral_entropy,
+# spectral_diff, spectral_edge_frequency, connectivity_BSI,
+# connectivity_coh_mean) get the same bins under both rules for every
+# stored input (test_band_bins.py checks this too).
+BAND_BINS_FEATURES = ("spectral_power", "spectral_relative_power")
+BAND_BINS_SECTION = "with_neural_eeg_features_0.6.1_band_bins"
+
+# All 19 non-IBI features of this repository: complete epochs only, as in
+# neural_eeg_features 0.6.1 (no NaN-padded final epoch); tests/
+# test_complete_epochs.py checks the rule. This section is made with all the
+# fixes above applied too, so for these features it replaces their sections.
+# It covers only generate_all_features outputs (COMPLETE_EPOCHS_KEYS): the
+# windows file computes its features on one 64 s array, without epochs.
+COMPLETE_EPOCHS_FEATURES = (
+    "spectral_power", "spectral_relative_power", "spectral_flatness", "spectral_diff",
+    "spectral_entropy", "spectral_edge_frequency", "FD", "amplitude_skew", "amplitude_kurtosis",
+    "amplitude_env_mean", "amplitude_env_SD", "connectivity_BSI", "connectivity_corr",
+    "connectivity_coh_mean", "rEEG_median", "rEEG_lower_margin", "rEEG_upper_margin", "rEEG_CV",
+    "rEEG_asymmetry",
+)
+COMPLETE_EPOCHS_SECTION = "with_neural_eeg_features_0.6.1_complete_epochs"
+COMPLETE_EPOCHS_KEYS = ("features", "nan_input", "inf_line", "index_types")
+
+# (section, features it holds, top-level keys of the reference it covers or
+# None for all), in the order with_fixes applies them.
+FIXES = (
+    (FIX_SECTION, (FIXED_FEATURE,), None),
+    (MOMENTS_SECTION, MOMENTS_FEATURES, None),
+    (BAND_BINS_SECTION, BAND_BINS_FEATURES, None),
+    (COMPLETE_EPOCHS_SECTION, COMPLETE_EPOCHS_FEATURES, COMPLETE_EPOCHS_KEYS),
+)
+
+
+def feature_places(tree, features, path=()):
+    """Paths of the dictionary keys that name one of features (e.g.
+    "spectral_diff", or "spectral_diff, tuke window")."""
     for key, value in tree.items():
-        if key == FIXED_FEATURE or key.startswith(FIXED_FEATURE + ","):
+        if any(key == feature or key.startswith(feature + ",") for feature in features):
             yield path + (key,)
         elif isinstance(value, dict):
-            for found in fixed_feature_places(value, path + (key,)):
+            for found in feature_places(value, features, path + (key,)):
                 yield found
 
 
@@ -283,10 +510,10 @@ def get(tree, path):
     return tree
 
 
-def only_fixed_feature(tree):
-    """The spectral_diff entries of tree, at the same places, and nothing else."""
+def only_features(tree, features):
+    """The entries of tree for features, at the same places, and nothing else."""
     result = {}
-    for path in fixed_feature_places(tree):
+    for path in feature_places(tree, features):
         node = result
         for key in path[:-1]:
             node = node.setdefault(key, {})
@@ -295,9 +522,9 @@ def only_fixed_feature(tree):
 
 
 def check_fix_not_lower(new, old, where):
-    """Sanity check of the stored values: the fix removes a 0 from a median of
-    values >= 0, so no value can fall; NaN stays NaN, and a new NaN only
-    replaces a 0 (no window-to-window difference)."""
+    """Sanity check of the stored spectral_diff values: the fix removes a 0
+    from a median of values >= 0, so no value can fall; NaN stays NaN, and a
+    new NaN only replaces a 0 (no window-to-window difference)."""
     if isinstance(old, dict):
         for key in old:
             check_fix_not_lower(new[key], old[key], "%s %s" % (where, key))
@@ -306,20 +533,31 @@ def check_fix_not_lower(new, old, where):
         finite = np.isfinite(a) & np.isfinite(b)
         new_nan = np.isnan(a) & ~np.isnan(b)
         assert (a.shape == b.shape and np.all(a[finite] >= b[finite] - ATOL - RTOL * np.abs(b[finite]))
-                and np.all(np.isnan(a[np.isnan(b)])) and np.all(b[new_nan] == 0)), \
-            "%s: the values with the MATLAB fix are lower than the original's" % where
+                and np.all(np.isnan(a[np.isnan(b)])) and np.all(b[new_nan] == 0)),             "%s: the values with the MATLAB fix are lower than the original's" % where
 
 
-def with_matlab_fix(reference):
-    """The reference as the tests use it: spectral_diff values from the
-    original plus the MATLAB fix (FIX_SECTION), all other values unchanged."""
+def with_fixes(reference):
+    """The reference as the tests use it: each fixed feature's values from its
+    fix section (FIXES, applied in order, so a later section replaces an
+    earlier one at the same place), all other values the original's. A file
+    without a fix section must also have none of its features within the
+    section's top-level keys (reference_windows.json has no amplitude
+    features, so it has no moments section; it has no generate_all_features
+    outputs, so it has no complete-epochs section)."""
     reference = copy.deepcopy(reference)
-    fixed = reference.pop(FIX_SECTION)
-    places = sorted(fixed_feature_places(reference))
-    assert places == sorted(fixed_feature_places(fixed)), "%s does not match the reference" % FIX_SECTION
-    for path in places:
-        check_fix_not_lower(get(fixed, path), get(reference, path), " ".join(path))
-        get(reference, path[:-1])[path[-1]] = get(fixed, path)
+    # Take all sections out first, so that no section counts as reference places.
+    sections = [(section, features, keys, reference.pop(section, None)) for section, features, keys in FIXES]
+    for section, features, keys, fixed in sections:
+        scope = reference if keys is None else dict((key, reference[key]) for key in keys if key in reference)
+        places = sorted(feature_places(scope, features))
+        if fixed is None:
+            assert not places, "no %s section, but the reference has %s" % (section, ", ".join(features))
+            continue
+        assert places == sorted(feature_places(fixed, features)), "%s does not match the reference" % section
+        for path in places:
+            if section == FIX_SECTION:
+                check_fix_not_lower(get(fixed, path), get(reference, path), " ".join(path))
+            get(reference, path[:-1])[path[-1]] = get(fixed, path)
     return reference
 
 

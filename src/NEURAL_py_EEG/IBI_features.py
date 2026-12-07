@@ -2,12 +2,84 @@
 # Date started: 30/01/2020
 # Last updated: <25/07/2022 16:40:13 (BrianM)>
 
+"""The IBI (burst) features. Two paths, chosen in generate_all_features by
+params['MISSING_DATA_RULE'] (no setting of their own):
+
+- 'reference' (default): the burst detector and IBI summaries of
+  neural_eeg_features 0.6.1, bundled in NEURAL_py_EEG._burst_detector (step 6a):
+  check_detector_rate and check_detector_samples before anything is computed,
+  then bundled_IBI once per channel for all the requested IBI features. The
+  detector needs EEG sampled at exactly 64 Hz, its training rate.
+- 'original': main_IBI, as before, once per channel and feature; it needs the
+  separate py_burst_detector package at a placeholder path, and without it
+  prints that the detector is missing and returns NaN.
+"""
+
 from NEURAL_py_EEG import utils
 import os
 import numpy as np
 import matplotlib.pyplot as plt
 import sys
 from pathlib import Path
+
+
+def check_detector_rate(Fs, feat_names):
+    """Raise ValueError unless Fs is exactly 64 Hz, the training rate of the
+    bundled burst detector (neural_eeg_features 0.6.1's validate_detector_rate,
+    on Fs as given: an extended-precision rate near 64 is not rounded to it
+    first). feat_names: the requested IBI features, named in the message.
+    generate_all_features calls it with params['MISSING_DATA_RULE'] =
+    'reference' when an IBI feature is requested, before anything is computed,
+    as neural_eeg_features checks the rate first. The message begins with the
+    reference package's ("IBI burst detection requires EEG sampled at exactly
+    64 Hz (got 256 Hz)", or "sampling_rate must be a positive finite number").
+    A zero-dimensional array is read as its number, as everywhere else."""
+    from NEURAL_py_EEG._burst_detector import validate_detector_rate
+
+    rate = Fs[()] if isinstance(Fs, np.ndarray) and Fs.ndim == 0 else Fs
+    try:
+        validate_detector_rate(rate)
+    except ValueError as error:
+        raise ValueError(
+            "%s: the IBI features (%s) use the bundled burst detector of neural_eeg_features 0.6.1 "
+            "(params['MISSING_DATA_RULE'] = 'reference'), which was trained at 64 Hz. Resample the recording "
+            "to 64 Hz first (preprocessing_EEG.main_preprocessing, Fs_new=64), or leave the IBI features out"
+            % (error, ", ".join(feat_names))
+        ) from None
+
+
+def check_detector_samples(eeg_data, ch_labels):
+    """Raise ValueError naming the channel if a channel of eeg_data (its
+    columns ch_labels) has +inf or -inf, which the bundled burst detector
+    rejects (as neural_eeg_features 0.6.1 rejects infinity in every input);
+    NaN marks missing samples. generate_all_features calls it with
+    check_detector_rate, before anything is computed."""
+    for label in ch_labels:
+        if np.isinf(np.asarray(eeg_data[label], dtype=float)).any():
+            label = str(label) if isinstance(label, str) else label  # e.g. numpy's str_
+            raise ValueError("Channel %r: infinity is not a valid EEG sample; use NaN for missing values "
+                             "(the burst detector of the IBI features)" % (label,))
+
+
+def bundled_IBI(x, Fs, feat_names):
+    """The IBI features feat_names of one channel x (its whole recording, in
+    microvolts, at 64 Hz), with the bundled burst detector and IBI summaries
+    of neural_eeg_features 0.6.1 (its extraction.extract_features): the channel
+    classified once (detect_bursts), then every requested feature summarised
+    from those annotations (compute_ibi_features). Returns {name: value} in
+    the order of FEATURE_SET_ALL.
+
+    As neural_eeg_features 0.6.1: runs counted in full (N samples are N / Fs
+    seconds); NaN annotations (missing samples, the trimmed first and last
+    second) left out before runs are counted, so a gap joins the runs on either
+    side; inter-burst intervals of at least a quarter second; Hazen
+    percentiles (95th and 50th); a channel with no annotation (all missing,
+    or shorter than 2 s) NaN; a channel with annotations but no such interval
+    0 for both lengths. The values are floats (the burst count too)."""
+    from NEURAL_py_EEG._burst_detector import compute_ibi_features, detect_bursts
+
+    bursts = detect_bursts(x, Fs)
+    return compute_ibi_features(bursts.annotations, Fs, requested=set(feat_names))
 
 
 def mat_percentile(x, q):
@@ -79,6 +151,9 @@ def main_IBI(x, Fs, feat_name):
     Its folder is set in bdetect_path_string below; until that placeholder
     is edited, a message is printed and NaN is returned for every feat_name.
     An unknown feat_name raises ValueError only once the detector is found.
+    generate_all_features calls it only with params['MISSING_DATA_RULE'] =
+    'original' (as before); with 'reference', the default, it uses the
+    bundled detector instead (bundled_IBI).
 
     Example:
         import sys

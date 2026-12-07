@@ -17,6 +17,7 @@ All other filters (for example the 30 Hz FIR low-pass) are passed through untouc
 """
 import contextlib
 import copy
+import inspect
 import io
 import warnings
 
@@ -24,6 +25,7 @@ import numpy as np
 import pandas as pd
 from scipy import signal as scipy_signal
 
+import neural_outputs  # tests/neural_outputs.py (run_sensitivity.py puts tests/ on the path)
 from NEURAL_py_EEG import (
     NEURAL_parameters,
     generate_all_features,
@@ -34,12 +36,23 @@ from NEURAL_py_EEG import (
 )
 from NEURAL_py_EEG.connectivity_features import channel_hemispheres
 
-PARAMS = NEURAL_parameters.NEURAL_parameters()
+# The experiment studies the original NEURAL's pipeline and settings (64 s
+# epochs, its (b, a) filters). This repository's generate_all_features takes
+# those settings explicitly (params; neural_outputs.original_settings()), so
+# the experiment keeps them when the defaults change. The original code has no
+# params argument and uses them as its defaults.
+TAKES_PARAMS = "params" in inspect.signature(generate_all_features.generate_all_features).parameters
+PARAMS = neural_outputs.original_settings() if TAKES_PARAMS else NEURAL_parameters.NEURAL_parameters()
 BANDS = [tuple(band) for band in PARAMS["FREQ_BANDS"]]  # (low, high) cut-offs in Hz
 FD_BAND = tuple(PARAMS["FD"]["freq_bands"])  # (0.5, 30)
 FS_NEW = 64  # output rate of preprocessing_EEG.main_preprocessing (its default)
-FEATURES = [f for f in PARAMS["FEATURE_SET_ALL"] if not f.startswith("IBI")]  # 26 features
+# 19 features now; results.md was made with the original 26 (7 removed to match
+# neural_eeg_features 0.6.1)
+FEATURES = [f for f in PARAMS["FEATURE_SET_ALL"] if not f.startswith("IBI")]
 GROUPS = ("spectral", "amplitude", "connectivity", "rEEG", "FD")
+# The hop rule for the functions called directly below (this repository's
+# NEURAL takes one; the original has no such argument).
+HOP_RULE = {"hop_rule": PARAMS["HOP_RULE"]} if "HOP_RULE" in PARAMS else {}
 
 
 def group_of(feature):
@@ -335,7 +348,8 @@ def decision_quantities(ref, montage, Fs):
 
 def epochs_of(eeg_column, Fs):
     """The 64 s epochs (50 % overlap) generate_all_features makes from one channel."""
-    return generate_all_features.overlap_epochs(eeg_column, Fs, PARAMS["EPOCH_LENGTH"], PARAMS["EPOCH_OVERLAP"])
+    return generate_all_features.overlap_epochs(eeg_column, Fs, PARAMS["EPOCH_LENGTH"], PARAMS["EPOCH_OVERLAP"],
+                                                **HOP_RULE)
 
 
 def epoch_is_used(x):
@@ -368,7 +382,7 @@ def run_feature_stages(eeg, Fs):
                         y = butterworth(x, Fs, band[1], band[0], 5, mode)
                         envelope = np.abs(scipy_signal.hilbert(y[~np.isnan(y)])) ** 2
                         reeg = np.asarray(rEEG.gen_rEEG(y, p["overlap"], p["L_window"], p["window_type"], Fs,
-                                                        p["APPLY_LOG_LINEAR_SCALE"]), dtype=float)
+                                                        p["APPLY_LOG_LINEAR_SCALE"], **HOP_RULE), dtype=float)
                     else:
                         y = np.full(len(x), np.nan)
                         envelope = np.array([])
@@ -391,11 +405,12 @@ def run_features(eeg, Fs, features=FEATURES):
     tests do), so that the per-epoch, per-channel values of every feature are
     kept (NEURAL returns them only for the last feature of a call)."""
     data = {"eeg_data": eeg, "Fs": Fs, "ch_labels": list(eeg.columns)}
+    settings = {"params": PARAMS} if TAKES_PARAMS else {}
     out = {}
     with quiet():
         for feature in features:
             per_epochs, names, feat_st, median_ch, median_all = generate_all_features.generate_all_features(
-                copy.deepcopy(data), feat_set=[feature]
+                copy.deepcopy(data), feat_set=[feature], **settings
             )
             columns = [n for n in names if n.startswith(feature + "__")]
             result = {

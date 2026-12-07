@@ -12,6 +12,8 @@ a band of only the 0 Hz bin).
 
 Input: 64 s of the deterministic synthetic EEG from synthetic_edf.py, as
 NEURAL's 8 bipolar channels (edge_cases.bipolar), every 4th sample (64 Hz).
+Settings: the original NEURAL's (commit 78c9425; passed explicitly,
+neural_outputs.original_settings()), with which the values below were recorded.
 """
 import warnings
 
@@ -19,17 +21,18 @@ import numpy as np
 import pytest
 
 import edge_cases
-from NEURAL_py_EEG import NEURAL_parameters, connectivity_features, spectral_features
+import neural_outputs
+from NEURAL_py_EEG import connectivity_features, spectral_features
 
 FS = 64
 FEATURES = [
     "connectivity_BSI",
     "connectivity_corr",
     "connectivity_coh_mean",
-    "connectivity_coh_max",
-    "connectivity_coh_freqmax",
 ]
-N_BANDS = len(NEURAL_parameters.NEURAL_parameters()["connectivity"]["freq_bands"])
+# connectivity_coh_max and connectivity_coh_freqmax were also tested here;
+# they were removed to match neural_eeg_features 0.6.1.
+N_BANDS = len(neural_outputs.original_settings()["connectivity"]["freq_bands"])
 
 # 8-channel results of the code before the fix (commit 5c98791) on the input
 # below; the fix must not change them.
@@ -37,8 +40,6 @@ BEFORE_FIX_8_CHANNELS = {
     "connectivity_BSI": [0.09515272147710148, 0.16261624341324804, 0.11367511201690306, 0.1254726208695133],
     "connectivity_corr": [0.564449488108129, 0.442008107866694, 0.514278679749087, 0.43687027383538074],
     "connectivity_coh_mean": [0.343306016862116, 0.34162271189851795, 0.4054417832353553, 0.33653316636455693],
-    "connectivity_coh_max": [0.8173391497512327, 0.7396570093120776, 0.8538370113878103, 0.8117372756253592],
-    "connectivity_coh_freqmax": [2.0, 5.75, 10.625, 22.375],
 }
 
 
@@ -55,6 +56,11 @@ def channels(eeg, names):
 
 
 def connectivity(x, labels, feature, params=None):
+    """main_connectivity with the given settings, by default the original
+    NEURAL's (neural_outputs.original_settings()), with which the values
+    below were recorded."""
+    if params is None:
+        params = neural_outputs.original_group("connectivity")
     with warnings.catch_warnings():
         # NEURAL's own DeprecationWarnings (e.g. "left or right channel?") are not tested here
         warnings.simplefilter("ignore", DeprecationWarning)
@@ -98,7 +104,7 @@ def whole_spectrum_bsi(eeg, left, right):
     """BSI averaged over every frequency of the two channels' spectra (no band
     selection): what the old code returned for a band of only the 0 Hz bin."""
     spectra = [spectral_features.gen_spectrum(channels(eeg, [name])[0][0], FS,
-                                              NEURAL_parameters.NEURAL_parameters()["connectivity"], 1)[0]
+                                              neural_outputs.original_group("connectivity"), 1)[0]
                for name in (left, right)]
     return np.nanmean(np.abs((spectra[0] - spectra[1]) / (spectra[0] + spectra[1])))
 
@@ -115,7 +121,7 @@ def test_bsi_one_left_channel_band_at_0_hz(eeg, order):
     tests/neural_outputs.py (rtol 1e-9, atol 1e-12; NaN must match NaN).
     Exact bytes are not required, because they differ across machines
     (rounding in the last bits)."""
-    params = NEURAL_parameters.NEURAL_parameters()["connectivity"]
+    params = neural_outputs.original_group("connectivity")
     params["freq_bands"] = [[0, 0.1]]
     x, labels = channels(eeg, ONE_LEFT_TWO_RIGHT[order])
     result = connectivity(x, labels, "connectivity_BSI", params)
@@ -144,7 +150,7 @@ def test_no_labels_warns_and_returns_nan_per_band(eeg, names, feature):
 def test_no_left_right_pairs_gives_nan_per_band(eeg, n_bands, feature):
     """Only left channels, so no pairs (MATLAB c521173): one NaN per
     frequency band. Before, always 4 NaN values, whatever the number of bands."""
-    params = NEURAL_parameters.NEURAL_parameters()["connectivity"]
+    params = neural_outputs.original_group("connectivity")
     params["freq_bands"] = params["freq_bands"][:n_bands]
     x, labels = channels(eeg, ["C3_O1", "C3_T3", "F3_C3"])
     result = connectivity(x, labels, feature, params)
@@ -160,9 +166,7 @@ def test_eight_channels_unchanged(eeg, feature):
     tests/neural_outputs.py (rtol 1e-9, atol 1e-12; NaN must match NaN).
     Exact bytes are not required, because they differ across machines:
     rounding in the last bits, up to about 2e-10 relative on GitHub's Ubuntu
-    runners. connectivity_coh_freqmax lies on a grid of 0.125 Hz or more, far
-    wider than this tolerance, so the same check still catches a different
-    grid point."""
+    runners."""
     x, labels = eeg
     result = connectivity(x.copy(), np.array(labels), feature)
     expected = np.array(BEFORE_FIX_8_CHANNELS[feature], dtype=np.float64)

@@ -32,7 +32,7 @@ jobs:
       # is like for like. pyedflib has no ready-made package for Python 3.14,
       # so pip compiles it (both runners have a C compiler).
       - name: Install the tested library versions
-        run: python -m pip install numpy==2.5.3 scipy==1.18.1 mne==1.13.2 matplotlib==3.11.2 pyedflib==0.1.42 pytest==9.1.1
+        run: python -m pip install numpy==2.5.3 scipy==1.18.1 mne==1.13.2 matplotlib==3.11.2 pyedflib==0.1.42 pytest==9.1.1 pytest-xdist==3.8.0
 
       - name: Install pandas ${{ matrix.pandas }}
         shell: bash
@@ -83,6 +83,7 @@ jobs:
             cp "$REFERENCE_TEMP/runner-references/$name" "tests/data/$name"
           done
 
+      # In parallel, one worker per CPU (pyproject.toml's addopts).
       - name: Run the tests
         run: python -m pytest
 
@@ -92,3 +93,33 @@ jobs:
         if: ${{ always() && env.REFERENCE_TEMP != '' }}
         shell: bash
         run: python tests/check_reference_drift.py "$REFERENCE_TEMP/committed-references" "$REFERENCE_TEMP/runner-references"
+
+      # The package as users install it: the sdist, and the wheel built from it,
+      # installed into a new virtual environment with the versions tested above,
+      # then checked with python -I from outside the checkout (imported from
+      # site-packages; the burst detector's two resources read as package data;
+      # detect_bursts on a synthetic 64 Hz recording; the licence files).
+      # Runs even when the tests fail, so that each result shows.
+      - name: Check the built package (sdist and wheel)
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          PACKAGE_TEMP="$RUNNER_TEMP"
+          PYTHON_IN_VENV=bin/python
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            PACKAGE_TEMP="$(cygpath -u "$RUNNER_TEMP")"
+            PYTHON_IN_VENV=Scripts/python.exe
+          fi
+          BUILD_PYTHON="$PACKAGE_TEMP/build-tool/$PYTHON_IN_VENV"
+          PACKAGE_PYTHON="$PACKAGE_TEMP/neural-package/$PYTHON_IN_VENV"
+          python -m pip freeze --exclude-editable > "$PACKAGE_TEMP/tested-versions.txt"
+          # build in its own environment, so that the tested one stays as it is
+          python -m venv "$PACKAGE_TEMP/build-tool"
+          "$BUILD_PYTHON" -m pip install build==1.6.1
+          "$BUILD_PYTHON" -m build --outdir "$PACKAGE_TEMP/dist" .
+          python -m venv "$PACKAGE_TEMP/neural-package"
+          "$PACKAGE_PYTHON" -m pip install --constraint "$PACKAGE_TEMP/tested-versions.txt" "$PACKAGE_TEMP"/dist/*.whl
+          mkdir -p "$PACKAGE_TEMP/outside"
+          cd "$PACKAGE_TEMP/outside"
+          "$PACKAGE_PYTHON" -I "$GITHUB_WORKSPACE/tests/check_installed_package.py" "$GITHUB_WORKSPACE" "$PACKAGE_TEMP/dist"

@@ -39,7 +39,41 @@ Each file also has a section "with_matlab_fix_a279ddd": the spectral_diff
 values of the original with only the one-line fix of MATLAB commit a279ddd
 (2020-04-23) applied in memory, made in the same run and environment. This
 repository includes that fix, so the tests compare spectral_diff with these
-values (see neural_outputs.with_matlab_fix).
+values (see neural_outputs.with_fixes).
+
+The main, edge and inputs files also have a section
+"with_neural_eeg_features_0.6.1_moments": the amplitude_skew and
+amplitude_kurtosis values of the original with only those two functions
+replaced, in memory, by the definitions of neural_eeg_features 0.6.1
+(bias-corrected; see with_neural_eeg_features_moments). This repository uses
+those definitions, so the tests compare the two features with these values.
+The windows file has no amplitude features, so it has no such section.
+
+The main, edge and inputs files also have a section
+"with_neural_eeg_features_0.6.1_band_bins": the spectral_power and
+spectral_relative_power values of the original with only its band-bin
+selection (in spectral_power and gen_spectrum) replaced, in memory, by the
+rule of neural_eeg_features 0.6.1: each band an independent closed interval
+(see with_neural_eeg_features_band_bins). This repository uses that rule, so
+the tests compare the two features with these values. The windows file has no
+spectral_power, so it has no such section.
+
+The main, edge and inputs files also have a section
+"with_neural_eeg_features_0.6.1_complete_epochs": the values of all 19
+non-IBI features of this repository from the original with its epoch count
+replaced, in memory, by the rule of neural_eeg_features 0.6.1 (complete
+epochs only, no NaN-padded final epoch; see with_complete_epochs) and with the
+three fixes above applied as well, so that for these features it replaces
+their sections. The windows file computes its features on one 64 s array,
+without epochs, so it has no such section.
+
+neural_outputs.with_fixes applies these sections in order: first the MATLAB
+spectral_diff fix (with_matlab_fix_a279ddd), then the 0.6.1 moments section,
+then the 0.6.1 band-bins section, then the 0.6.1 complete-epochs section.
+Every other output is compared with the original NEURAL's output. (The "about" texts are written into the reference
+files; changing them means remaking the files, as the drift guard requires
+the committed and runner-made texts to be equal. The windows file, made in
+the 2020 environment and not remade, keeps its own text, ABOUT_FIX_WINDOWS.)
 
 GitHub Actions runs "main edge inputs" with the original code on each runner.
 The tests then compare the fork with those same-machine values, while a
@@ -88,10 +122,46 @@ ORIGINAL_SHA256 = {
     "utils.py": "128828611b30d87fc5534f0eaa62ab9b10936ed5598403e8c90807227db8923a",
 }
 
-ABOUT_FIX = ("spectral_diff values from the original NEURAL with only the one-line fix of MATLAB commit "
-             "a279ddd (2020-04-23) applied (in spectral_diff, np.zeros(N_epochs) becomes "
-             "np.zeros(N_epochs - 1)), at the same places as in the rest of this file. This repository "
-             "includes that fix, so the tests compare its spectral_diff with these values.")
+# The text of reference_windows.json, made in the 2020 environment and not remade.
+ABOUT_FIX_WINDOWS = ("spectral_diff values from the original NEURAL with only the one-line fix of MATLAB commit "
+                     "a279ddd (2020-04-23) applied (in spectral_diff, np.zeros(N_epochs) becomes "
+                     "np.zeros(N_epochs - 1)), at the same places as in the rest of this file. This repository "
+                     "includes that fix, so the tests compare its spectral_diff with these values.")
+
+# How the tests use the fix sections of the main, edge and inputs files.
+ABOUT_ORDER = (" The tests apply this file's fix sections in this order: with_matlab_fix_a279ddd "
+               "(spectral_diff), with_neural_eeg_features_0.6.1_moments (amplitude_skew, amplitude_kurtosis), "
+               "with_neural_eeg_features_0.6.1_band_bins (spectral_power, spectral_relative_power), "
+               "with_neural_eeg_features_0.6.1_complete_epochs (all 19 non-IBI features of this repository, "
+               "made with the three fixes before it as well, so it replaces them for these features); every "
+               "other output is compared with the original's values.")
+
+ABOUT_FIX = ABOUT_FIX_WINDOWS + ABOUT_ORDER
+
+ABOUT_MOMENTS = ("amplitude_skew and amplitude_kurtosis values from the original NEURAL with only these two "
+                 "functions replaced by the definitions of neural_eeg_features 0.6.1: absolute bias-corrected "
+                 "skewness, abs(scipy.stats.skew(x, bias=False)), and bias-corrected Pearson kurtosis, "
+                 "scipy.stats.kurtosis(x, fisher=False, bias=False), on the finite values; NaN for fewer than "
+                 "3 (skewness) or 4 (kurtosis) values or for constant values. At the same places as in the rest "
+                 "of this file. This repository uses these definitions, so the tests compare the two features "
+                 "with these values." + ABOUT_ORDER)
+
+ABOUT_BAND_BINS = ("spectral_power and spectral_relative_power values from the original NEURAL with only its "
+                   "band-bin selection (spectral_power, and the total band in gen_spectrum) replaced by the "
+                   "rule of neural_eeg_features 0.6.1: each band uses the FFT bins ceil(low * N / Fs) to "
+                   "floor(high * N / Fs), inclusive, independently of the other bands (two floating-point "
+                   "steps allowed at each edge; at most the Nyquist bin). The original started each later "
+                   "band at the previous band's last bin. At the same places as in the rest of this file. "
+                   "This repository uses that rule, so the tests compare the two features with these values."
+                   + ABOUT_ORDER)
+
+ABOUT_COMPLETE_EPOCHS = ("Values of the 19 non-IBI features of this repository from the original NEURAL with its "
+                         "epoch count replaced by the rule of neural_eeg_features 0.6.1: complete epochs only, "
+                         "(N - L_epoch) // L_hop + 1 of them, without the original's NaN-padded final epoch "
+                         "(in overlap_epochs and get_max_num_epochs), and with the three fixes above applied as "
+                         "well (MATLAB a279ddd, the 0.6.1 moments and band bins). At the same places as in the "
+                         "rest of this file. This repository uses all of these, so the tests compare the 19 "
+                         "features with these values." + ABOUT_ORDER)
 
 ABOUT = {
     "what": "Reference values for tests/test_regression.py: the outputs of the original NEURAL "
@@ -108,6 +178,9 @@ ABOUT = {
                 "connectivity features, which compare pairs of channels.",
     "null": "null means NaN (not a number), e.g. an epoch NEURAL skipped because it was mostly artefact.",
     neural_outputs.FIX_SECTION: ABOUT_FIX,
+    neural_outputs.MOMENTS_SECTION: ABOUT_MOMENTS,
+    neural_outputs.BAND_BINS_SECTION: ABOUT_BAND_BINS,
+    neural_outputs.COMPLETE_EPOCHS_SECTION: ABOUT_COMPLETE_EPOCHS,
 }
 
 ABOUT_EDGE = {
@@ -129,6 +202,9 @@ ABOUT_EDGE = {
                    "of squares of the finite values, min, max, and every 997th sample.",
     "null": "null means NaN (not a number).",
     neural_outputs.FIX_SECTION: ABOUT_FIX,
+    neural_outputs.MOMENTS_SECTION: ABOUT_MOMENTS,
+    neural_outputs.BAND_BINS_SECTION: ABOUT_BAND_BINS,
+    neural_outputs.COMPLETE_EPOCHS_SECTION: ABOUT_COMPLETE_EPOCHS,
 }
 
 ABOUT_INPUTS = {
@@ -145,6 +221,9 @@ ABOUT_INPUTS = {
                  "arrays (as pandas 3 gives) and expect the same values. inputs_unchanged: the input arrays "
                  "were left unchanged.",
     neural_outputs.FIX_SECTION: ABOUT_FIX,
+    neural_outputs.MOMENTS_SECTION: ABOUT_MOMENTS,
+    neural_outputs.BAND_BINS_SECTION: ABOUT_BAND_BINS,
+    neural_outputs.COMPLETE_EPOCHS_SECTION: ABOUT_COMPLETE_EPOCHS,
 }
 
 ABOUT_WINDOWS = {
@@ -155,7 +234,7 @@ ABOUT_WINDOWS = {
     "features": "Every feature whose result depends on the window type, computed with each window "
                 "(values), and how many times NEURAL's utils.get_window was asked for that window "
                 "type (window_calls; it must be more than 0).",
-    neural_outputs.FIX_SECTION: ABOUT_FIX,
+    neural_outputs.FIX_SECTION: ABOUT_FIX_WINDOWS,
 }
 
 
@@ -250,7 +329,189 @@ def with_matlab_fix_a279ddd():
 def fix_section(make):
     """make() run again with the MATLAB fix; only its spectral_diff values are kept."""
     with with_matlab_fix_a279ddd():
-        return neural_outputs.only_fixed_feature(make())
+        return neural_outputs.only_features(make(), (neural_outputs.FIXED_FEATURE,))
+
+
+def finite_varying(data):
+    """neural_eeg_features 0.6.1 (amplitude.py): the finite values, or None if
+    they are empty or constant (range not above eps * max(1, max |value|))."""
+    values = np.asarray(data, dtype=float)
+    values = values[np.isfinite(values)]
+    if values.size == 0 or not np.ptp(values) > np.finfo(float).eps * max(1, np.max(np.abs(values))):
+        return None
+    return values
+
+
+def skew_neural_eeg_features(data):
+    """Absolute bias-corrected skewness; NaN for fewer than 3 values."""
+    from scipy import stats
+
+    values = finite_varying(data)
+    if values is None or values.size < 3:
+        return np.nan
+    return float(abs(stats.skew(values, bias=False)))
+
+
+def kurtosis_neural_eeg_features(data):
+    """Bias-corrected Pearson kurtosis; NaN for fewer than 4 values."""
+    from scipy import stats
+
+    values = finite_varying(data)
+    if values is None or values.size < 4:
+        return np.nan
+    return float(stats.kurtosis(values, fisher=False, bias=False))
+
+
+@contextlib.contextmanager
+def with_neural_eeg_features_moments():
+    """The original NEURAL with only amplitude_skew and amplitude_kurtosis
+    replaced, in memory, by the definitions of neural_eeg_features 0.6.1
+    (written out above, independently of this repository's code). The
+    installed files are not changed."""
+    from NEURAL_py_EEG import amplitude_features
+
+    originals = {name: getattr(amplitude_features, name) for name in neural_outputs.MOMENTS_FEATURES}
+    # main_amplitude looks the feature function up in the module when it is called.
+    amplitude_features.amplitude_skew = skew_neural_eeg_features
+    amplitude_features.amplitude_kurtosis = kurtosis_neural_eeg_features
+    try:
+        yield
+    finally:
+        for name, function in originals.items():
+            setattr(amplitude_features, name, function)
+
+
+def moments_section(make):
+    """make() run again with the neural_eeg_features 0.6.1 skewness and
+    kurtosis; only their values are kept."""
+    with with_neural_eeg_features_moments():
+        return neural_outputs.only_features(make(), neural_outputs.MOMENTS_FEATURES)
+
+
+def reference_band_bins(low, high, n_fft, fs):
+    """neural_eeg_features 0.6.1 (spectral.band_slice), written out
+    independently: the bins ceil(low * n_fft / fs) to floor(high * n_fft / fs),
+    inclusive, with two floating-point steps allowed at each edge, at most
+    n_fft // 2. (numpy's nextafter, so that this file also runs on Python 3.7.)"""
+    low = np.nextafter(np.nextafter(low * n_fft / fs, -np.inf), -np.inf)
+    high = np.nextafter(np.nextafter(high * n_fft / fs, np.inf), np.inf)
+    return np.arange(max(int(np.ceil(low)), 0), min(int(np.floor(high)), n_fft // 2) + 1)
+
+
+BAND_LOOP_ORIGINAL = """    ibandpass = []  # to suppress warning
+    for p in range(len(freq_bands)):
+        if p == 0:
+            istart = np.ceil(freq_bands[p][0] * f_scale).astype(int) - 1
+        else:
+            istart = ibandpass[-1] - 1
+
+        ibandpass = np.array(
+            range(istart, np.floor(freq_bands[p][1] * f_scale).astype(int))
+        )  # May need +1
+        ibandpass = ibandpass + 1
+        ibandpass[ibandpass < 0] = 0
+        ibandpass[ibandpass > Nh - 1] = Nh - 1
+"""
+BAND_LOOP_FIXED = """    for p in range(len(freq_bands)):
+        ibandpass = reference_band_bins(freq_bands[p][0], freq_bands[p][1], N, Fs)
+"""
+TOTAL_BAND_ORIGINAL = """        itotal_bandpass = np.array(
+            range(
+                np.ceil(total_freq_bands[0] * f_scale).astype(int),
+                np.floor(total_freq_bands[1] * f_scale).astype(int) + 1,
+            )
+        )
+        itotal_bandpass = itotal_bandpass  # + 1
+        itotal_bandpass[itotal_bandpass < 0] = 0
+        itotal_bandpass[itotal_bandpass > N - 1] = N - 1
+"""
+TOTAL_BAND_FIXED = """        itotal_bandpass = reference_band_bins(total_freq_bands[0], total_freq_bands[1], Nfreq, Fs)
+"""
+
+
+@contextlib.contextmanager
+def with_neural_eeg_features_band_bins():
+    """The original NEURAL with only its band-bin selection replaced, in
+    memory, by the rule of neural_eeg_features 0.6.1 (reference_band_bins):
+    the band loop of spectral_power and the total band of gen_spectrum (used
+    for relative power). The installed files are not changed."""
+    from NEURAL_py_EEG import spectral_features
+
+    originals = {"spectral_power": spectral_features.spectral_power,
+                 "gen_spectrum": spectral_features.gen_spectrum}
+    patched = {}
+    for name, old, new in (("spectral_power", BAND_LOOP_ORIGINAL, BAND_LOOP_FIXED),
+                           ("gen_spectrum", TOTAL_BAND_ORIGINAL, TOTAL_BAND_FIXED)):
+        source = inspect.getsource(originals[name])
+        if source.count(old) != 1:
+            raise SystemExit("No reference written: the band-bin code is not in the original %s." % name)
+        patched[name] = source.replace(old, new)
+    # main_spectral and spectral_power look these functions up in the module when called.
+    spectral_features.reference_band_bins = reference_band_bins
+    try:
+        for name, source in patched.items():
+            exec(compile(source, "<%s with neural_eeg_features 0.6.1 band bins>" % name, "exec"),
+                 vars(spectral_features))
+        yield
+    finally:
+        for name, function in originals.items():
+            setattr(spectral_features, name, function)
+        del spectral_features.reference_band_bins
+
+
+def band_bins_section(make):
+    """make() run again with the neural_eeg_features 0.6.1 band bins; only the
+    spectral_power and spectral_relative_power values are kept."""
+    with with_neural_eeg_features_band_bins():
+        return neural_outputs.only_features(make(), neural_outputs.BAND_BINS_FEATURES)
+
+
+EPOCH_COUNT_ORIGINAL = """    N_epochs = int(np.ceil((N - (L_epoch - L_hop)) / L_hop))
+"""
+EPOCH_COUNT_FIXED = """    N_epochs = (N - L_epoch) // L_hop + 1 if N >= L_epoch else 0
+"""
+ROWS_ORIGINAL = """    a = np.ceil((N - (L_epoch - L_hop)) / L_hop)
+"""
+ROWS_FIXED = """    a = (N - L_epoch) // L_hop + 1 if N >= L_epoch else 0
+"""
+
+
+@contextlib.contextmanager
+def with_complete_epochs():
+    """The original NEURAL with only its epoch count replaced, in memory, by
+    the rule of neural_eeg_features 0.6.1: complete epochs only,
+    (N - L_epoch) // L_hop + 1, so no NaN-padded final epoch (the count line
+    of overlap_epochs and of get_max_num_epochs). Every stored input is longer
+    than one epoch. The installed files are not changed."""
+    from NEURAL_py_EEG import generate_all_features
+
+    originals = {"overlap_epochs": generate_all_features.overlap_epochs,
+                 "get_max_num_epochs": generate_all_features.get_max_num_epochs}
+    patched = {}
+    for name, old, new in (("overlap_epochs", EPOCH_COUNT_ORIGINAL, EPOCH_COUNT_FIXED),
+                           ("get_max_num_epochs", ROWS_ORIGINAL, ROWS_FIXED)):
+        source = inspect.getsource(originals[name])
+        if source.count(old) != 1:
+            raise SystemExit("No reference written: the epoch count is not in the original %s." % name)
+        patched[name] = source.replace(old, new)
+    # generate_all_features looks these functions up in the module when it is called.
+    try:
+        for name, source in patched.items():
+            exec(compile(source, "<%s with neural_eeg_features 0.6.1 complete epochs>" % name, "exec"),
+                 vars(generate_all_features))
+        yield
+    finally:
+        for name, function in originals.items():
+            setattr(generate_all_features, name, function)
+
+
+def complete_epochs_section(make):
+    """make() run again with complete epochs only and all the fixes above (the
+    MATLAB a279ddd fix, the 0.6.1 moments and band bins); the values of the 19
+    non-IBI features of this repository are kept."""
+    with with_matlab_fix_a279ddd(), with_neural_eeg_features_moments(), \
+            with_neural_eeg_features_band_bins(), with_complete_epochs():
+        return neural_outputs.only_features(make(), neural_outputs.COMPLETE_EPOCHS_FEATURES)
 
 
 def write_json(value, folder, name):
@@ -308,6 +569,15 @@ def make_main_reference(case, features, folder):
         "features": one_by_one,
         neural_outputs.FIX_SECTION: fix_section(lambda: {"features": neural_outputs.compute_features(
             data, [neural_outputs.FIXED_FEATURE])}),
+        neural_outputs.MOMENTS_SECTION: moments_section(lambda: {"features": {
+            feature: neural_outputs.compute_features(data, [feature])[feature]
+            for feature in neural_outputs.MOMENTS_FEATURES}}),
+        neural_outputs.BAND_BINS_SECTION: band_bins_section(lambda: {"features": {
+            feature: neural_outputs.compute_features(data, [feature])[feature]
+            for feature in neural_outputs.BAND_BINS_FEATURES}}),
+        neural_outputs.COMPLETE_EPOCHS_SECTION: complete_epochs_section(lambda: {"features": {
+            feature: neural_outputs.compute_features(data, [feature])[feature]
+            for feature in neural_outputs.COMPLETE_EPOCHS_FEATURES}}),
     }
 
 
@@ -366,6 +636,12 @@ def make_edge(output):
         reference["edf_export"] = edge_cases.export_results(folder)
     reference[neural_outputs.FIX_SECTION] = fix_section(lambda: {
         "nan_input": edge_cases.nan_case_results(), "inf_line": edge_cases.inf_line_results()})
+    reference[neural_outputs.MOMENTS_SECTION] = moments_section(lambda: {
+        "nan_input": edge_cases.nan_case_results(), "inf_line": edge_cases.inf_line_results()})
+    reference[neural_outputs.BAND_BINS_SECTION] = band_bins_section(lambda: {
+        "nan_input": edge_cases.nan_case_results(), "inf_line": edge_cases.inf_line_results()})
+    reference[neural_outputs.COMPLETE_EPOCHS_SECTION] = complete_epochs_section(lambda: {
+        "nan_input": edge_cases.nan_case_results(), "inf_line": edge_cases.inf_line_results()})
     print("edge cases: NaN artefact report %s; real +/-inf input: %s"
           % (reference["nan_input"]["artefact_report"]["percent_removed_worst_channel"], reference["inf_input"]))
     write_json(reference, output, "reference_edge_cases.json")
@@ -378,7 +654,13 @@ def make_inputs(output):
                  "made_with": dict(made_with(), neural_sha256_verified=True),
                  "index_types": edge_cases.index_type_results(),
                  "read_only": edge_cases.read_only_results(read_only=False),
-                 neural_outputs.FIX_SECTION: fix_section(lambda: {"index_types": edge_cases.index_type_results()})}
+                 neural_outputs.FIX_SECTION: fix_section(lambda: {"index_types": edge_cases.index_type_results()}),
+                 neural_outputs.MOMENTS_SECTION: moments_section(
+                     lambda: {"index_types": edge_cases.index_type_results()}),
+                 neural_outputs.BAND_BINS_SECTION: band_bins_section(
+                     lambda: {"index_types": edge_cases.index_type_results()}),
+                 neural_outputs.COMPLETE_EPOCHS_SECTION: complete_epochs_section(
+                     lambda: {"index_types": edge_cases.index_type_results()})}
     write_json(reference, output, "reference_input_types.json")
 
 

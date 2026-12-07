@@ -5,6 +5,18 @@ single [low, high] pair is one band; empty means one band and no filtering),
 filters every band from the original x, and takes the method from
 params.method ('higuchi' or 'katz').
 
+These tests use the original NEURAL's per-epoch filter (FILTER_RULE
+'original', fd_params), whose band handling they check; the default since step 4
+is the reference package's filter (tests/test_feature_filter.py). They also use
+the original NEURAL's missing-data rule (MISSING_DATA_RULE 'original', in
+fd_params), which filters around NaN; with the reference rule any missing
+sample makes FD NaN (tests/test_missing_data.py).
+
+The tests of main_fd check its wiring (which kernel, with which samples)
+against fd_higuchi and fd_katz themselves; the kernels' values are checked
+against frozen values of the reference package
+(test_the_kernels_give_the_reference_package_s_values).
+
 Synthetic signals only: seeded random noise plus two sines.
 """
 import sys
@@ -30,14 +42,35 @@ def signal(with_nans=False):
 
 
 def fd_params(**changes):
-    """NEURAL's default FD settings, with any changes given."""
+    """NEURAL's default FD settings with the original filter (FILTER_RULE
+    'original') and the original missing-data rule (MISSING_DATA_RULE
+    'original'), with any changes given."""
     params = NEURAL_parameters.NEURAL_parameters()["FD"]
+    params["FILTER_RULE"] = "original"
+    params["MISSING_DATA_RULE"] = "original"
     params.update(changes)
     return params
 
 
 def band_filtered(x, low, high, replace):
     return utils.filter_butterworth_withnans(x.copy(), FS, high, low, 5, replace)[0]
+
+
+# fd_katz and fd_higuchi of signal() (unfiltered) and of its first 300
+# samples, as the reference package neural_eeg_features 0.6.1 computes them
+# (fractal.katz_fd, fractal.higuchi_fd with k_max 6 and 10; recorded with its
+# numba JIT on and off, the same values). The other tests here check which
+# kernel main_fd calls, with which samples; these check the kernels' values.
+FROZEN_KATZ = {None: 1.0758775903750613, 300: 1.1072018581184344}
+FROZEN_HIGUCHI = {(None, 6): 1.8107117726334552, (None, 10): 1.7501171506177098, (300, 6): 1.8058326879219133}
+
+
+def test_the_kernels_give_the_reference_package_s_values():
+    x = signal()
+    for length, expected in FROZEN_KATZ.items():
+        np.testing.assert_allclose(fd_features.fd_katz(x[:length]), expected, rtol=1e-12, atol=0)
+    for (length, kmax), expected in FROZEN_HIGUCHI.items():
+        np.testing.assert_allclose(fd_features.fd_higuchi(x[:length], kmax), expected, rtol=1e-12, atol=0)
 
 
 def test_defaults_are_what_these_tests_assume():
@@ -49,16 +82,29 @@ def test_defaults_are_what_these_tests_assume():
 
 @pytest.mark.parametrize("with_nans", [False, True])
 def test_default_settings_unchanged(with_nans):
-    """Defaults: Higuchi (kmax = qmax) on x filtered to 0.5-30 Hz, exactly as
-    before the change (the regression tests check the same against NEURAL)."""
+    """Higuchi (kmax = qmax) on x filtered to 0.5-30 Hz: with the original
+    filter exactly as before the change (the regression tests check the same
+    against NEURAL); without settings, with the default filter since step 4
+    (x taken for the whole recording, utils.bandpass_recording), and the
+    default missing-data rule since 5b (the reference package's: NaN for any
+    missing sample; with the original rule the default filter keeps the NaN
+    and Higuchi skips them, as before 5b)."""
     x = signal(with_nans)
     params = fd_params()
     expected = fd_features.fd_higuchi(
         band_filtered(x, 0.5, 30, params["FILTER_REPLACE_ARTEFACTS"]), params["qmax"]
     )
-    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD"), [expected])
-    np.testing.assert_array_equal(fd_features.main_fd(x, FS), [expected])
-    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", {}), [expected])
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", params), [expected])
+    default = fd_features.fd_higuchi(utils.bandpass_recording(x, FS, 0.5, 30), params["qmax"])
+    defaults = NEURAL_parameters.group_settings(NEURAL_parameters.NEURAL_parameters(), "FD")
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", dict(defaults, MISSING_DATA_RULE="original")),
+                                  [default])
+    if with_nans:
+        default = np.nan
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD"), [default])
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS), [default])
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", {}), [default])
+    np.testing.assert_array_equal(fd_features.main_fd(x, FS, "FD", defaults), [default])
 
 
 def test_four_bands_give_four_values_each_as_its_own_band():

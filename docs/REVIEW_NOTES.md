@@ -84,7 +84,7 @@ dependency and test changes.
 | What | Module in `src/NEURAL_py_EEG/` | Read first |
 |---|---|---|
 | Defaults | [`NEURAL_parameters.py`](../src/NEURAL_py_EEG/NEURAL_parameters.py) | `NEURAL_parameters()` |
-| Epochs and summaries | [`generate_all_features.py`](../src/NEURAL_py_EEG/generate_all_features.py) | `generate_all_features`: defaults are 64 s epochs, 50 % overlap; NaN exclusion and summaries are described below |
+| Epochs and summaries | [`generate_all_features.py`](../src/NEURAL_py_EEG/generate_all_features.py) | `generate_all_features`: defaults are 64 s epochs, 50 % overlap (at that commit; since the changes to match neural_eeg_features 0.6.1, 16 s and 75 %, see [CHANGES](CHANGES_vs_neural_eeg_features_0.6.1.md)); NaN exclusion and summaries are described below |
 | Spectral (6 features) | [`spectral_features.py`](../src/NEURAL_py_EEG/spectral_features.py) | `main_spectral`, `gen_spectrum`, `gen_STFT`, then feature functions |
 | Amplitude (6) | [`amplitude_features.py`](../src/NEURAL_py_EEG/amplitude_features.py) | `main_amplitude`: band filter, then feature functions |
 | rEEG (8) | [`rEEG.py`](../src/NEURAL_py_EEG/rEEG.py) | `main_rEEG`, `gen_rEEG`, then feature functions |
