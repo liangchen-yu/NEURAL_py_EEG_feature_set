@@ -334,7 +334,11 @@ def remove_artefacts(data, ch_labels, Fs, data_ref, ch_labels_ref):
             for idex in ilow:
                 ch_find = ch_labels_ref[idex]
                 itmp = [i for i, x in enumerate(ch_labels) if ch_find in x]
-                irem_channel = np.append(irem_channel, itmp)
+                # Keep the indices integers: appending an empty list (an
+                # electrode in no bipolar channel) made them floats, and
+                # np.delete below then raised IndexError. MATLAB
+                # remove_artefacts.m:84 appends the empty index and goes on.
+                irem_channel = np.append(irem_channel, np.array(itmp, dtype=int))
                 nn += 1
             print(
                 ":: remove channel (low ref. correlation): %s\n"

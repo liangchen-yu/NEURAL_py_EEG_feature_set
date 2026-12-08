@@ -3733,3 +3733,48 @@ review it.
 
 **The question.** OK to remove them? If you would rather keep them for comparison, they stay as
 they are.
+
+## Artefact settings
+
+This section belongs to the branch `artefact-settings`, which starts from the end of the matching
+work above (744ba99) and does not change it. It carries out two decisions of the 18 Nov meeting:
+a separate setting to skip the first (referential) artefact check, independent of `REMOVE_ART`,
+for recordings with a C3/C4-average reference, where that check can remove every channel; and the
+settings shown in groups (artefact, spectral, ...), with the groups marked in the parameters file.
+It starts with a fix in the same check. Default results do not change.
+
+### A1. A flagged electrode in no bipolar channel
+
+**Before.** The referential check flags electrodes whose mean correlation with the others is low,
+and sets to NaN every bipolar channel that contains one. An electrode can be in none: without C3,
+the channels C3_O1, C3_T3 and F3_C3 cannot be formed, so F3, O1 and T3 are in no channel. When
+such an electrode was flagged, its empty list of channels turned the channel indices into floats
+(`np.append`), and `remove_artefacts` stopped at `np.delete` with `IndexError: arrays used as
+indices must be of integer (or boolean) type`, also when another flagged electrode had channels.
+A recording with all 9 electrodes cannot reach this: each one is in at least one channel.
+
+**After.** The indices stay integers (`preprocessing_EEG.remove_artefacts`, one line). Such an
+electrode removes nothing, as in MATLAB `remove_artefacts.m` (line 84, which appends the empty
+index and goes on); other flagged electrodes remove their channels as before.
+
+**Tests.** `tests/test_flagged_electrode_without_channel.py`, 5 tests, synthetic (120 s at
+256 Hz, the clean recording without C3, a flagged electrode replaced by independent noise): T3
+flagged; O1 and T3 flagged; T3 and F4 flagged, in both orders of checking (F4_C4 removed); and the
+control with nothing flagged. The expected values do not come from the code under test: this
+recording has no artefact the other checks find, so each kept channel must come out exactly as
+it went in. Before the fix, the four tests with a flagged electrode in no channel fail with that
+`IndexError`; the control passes.
+
+**Verification.** The full suite passes (5,752 tests, the 5 above included); all 170 comparisons
+with your fixtures pass. A comparison with 744ba99 on synthetic inputs (227 calls) gave
+byte-identical outputs and printed messages in 209 calls: every `main_preprocessing` call
+(20: two 300 s recordings at 256 Hz and eight 120 s recordings at 200 and 256 Hz, with spikes
+and with a C3/C4-average reference, artefact removal on and off), every `generate_all_features`
+call at the defaults and at the original settings (6), and 183 direct `remove_artefacts` calls
+(with and without referential data, missing samples, 5 or 8 channels, any one electrode missing,
+any one electrode replaced by noise). The other 18 are the calls that stopped with this
+`IndexError` before (a recording without C3 or C4 in which an electrode of no channel is
+flagged; one of them without added noise, the loose F4 of the artefact recording without C4);
+they now complete. Two calls fail in both versions, for reasons unrelated to this fix: an infinite
+input (the original's failure, which the edge-case tests check is kept) and a 120 s recording, shorter than one rEEG window at the
+defaults.

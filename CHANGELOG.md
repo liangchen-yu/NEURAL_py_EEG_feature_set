@@ -827,6 +827,13 @@ ported one at a time; each is listed, with before, after, reason and verificatio
   channels, at least 2 on each side). That check's work array is now sized from the bipolar
   channels, as in MATLAB `remove_artefacts.m` (line 111), not from the referential data. No change
   to results that previously worked. `tests/test_referential_crash.py` covers this.
+- `preprocessing_EEG.remove_artefacts` no longer stops with `IndexError` ("arrays used as indices
+  must be of integer (or boolean) type") when the referential check flags an electrode that is in
+  no bipolar channel, e.g. T3 in a recording without C3 (C3_T3 cannot be formed). Such an
+  electrode now removes nothing, as in MATLAB `remove_artefacts.m` (line 84); other flagged
+  electrodes remove their channels as before. Recordings with all 9 electrodes are not affected.
+  No change to results that previously worked. `tests/test_flagged_electrode_without_channel.py`
+  covers this.
 - `connectivity_features`: crashes fixed, following the intent of MATLAB `connectivity_features.m`.
   Inputs that worked before give identical results, with two documented exceptions: the number of
   NaN values when there are no left/right pairs (below), and one BSI case (below).
