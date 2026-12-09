@@ -74,16 +74,52 @@ MAY_BE_NONE = {("FD", "method"),
                # None: an FFT as long as the window (the original NEURAL)
                ("spectral", "n_fft"), ("connectivity", "n_fft")}
 # 0/1 switches, which may also be given as True / False.
-SWITCHES = {("REMOVE_ART",), ("rEEG", "APPLY_LOG_LINEAR_SCALE")}
+SWITCHES = {("REMOVE_ART",), ("ART_REF_CHECK",), ("rEEG", "APPLY_LOG_LINEAR_SCALE")}
+# Of those, the switches that must be exactly 0 or 1 (see switch_problem); the
+# others keep their behaviour (any value that Python reads as true or false).
+STRICT_SWITCHES = {("ART_REF_CHECK",)}
+# Settings added after check_parameters, which a params dictionary written for
+# an earlier version may lack: missing, they take this value (their default).
+MAY_BE_MISSING = {("ART_REF_CHECK",): 1}
+
+
+def switch_problem(value, keys):
+    """None if value is a valid strict switch (STRICT_SWITCHES), else the
+    problem, naming the setting at keys. Valid: True or False (Python's or
+    NumPy's) and integers (Python's or NumPy's) equal to 0 or 1. Not floats
+    (not even 0.0 or 1.0), NaN, strings, None, arrays (not even
+    zero-dimensional ones), or NumPy's timedelta64 (an integer type for
+    NumPy) and datetime64."""
+    if isinstance(value, (bool, np.bool_)):
+        return None
+    if isinstance(value, (int, np.integer)) and not isinstance(value, np.timedelta64)             and int(value) in (0, 1):
+        return None
+    return "%s must be 0, 1, True or False; got %r" % (_setting_name(keys), value)
+
+
+def art_ref_check(params):
+    """True if the first artefact check (low correlation between referential
+    channels) runs: params['ART_REF_CHECK'], 1 if the key is missing
+    (MAY_BE_MISSING). Another value raises the ValueError of
+    check_parameters, with the same message (see switch_problem)."""
+    keys = ("ART_REF_CHECK",)
+    value = params.get(keys[0], MAY_BE_MISSING[keys])
+    problem = switch_problem(value, keys)
+    if problem:
+        raise ValueError(PARAMS_PROBLEM + problem)
+    return bool(value)
 
 
 def check_parameters(params):
     """Raise ValueError unless params has the structure of NEURAL_parameters():
-    a dictionary with exactly the same keys at every level (none missing, none
-    unknown), each value of the same kind as its default: a dictionary, a
+    a dictionary with exactly the same keys at every level (none missing,
+    except those in MAY_BE_MISSING; none unknown), each value of the same
+    kind as its default: a dictionary, a
     string, a list (list, tuple or numpy array of at least one dimension; not
     a zero-dimensional array) or a number (int or float; not
-    True or False, except for the 0/1 switches in SWITCHES). The settings in
+    True or False, except for the 0/1 switches in SWITCHES; those in
+    STRICT_SWITCHES must be exactly 0, 1, True or False, see
+    switch_problem). The settings in
     MAY_BE_NONE may also be None. The message names every problem, e.g.
     "params['spectral']['L_window'] is missing". The values themselves (e.g.
     the name of a window type, or an overlap of 150 %) are checked, if at all,
@@ -103,8 +139,10 @@ def check_parameters(params):
     problems = []
     _check_setting(params, NEURAL_parameters(), (), problems)
     if problems:
-        raise ValueError("params does not match the structure of NEURAL_parameters(): "
-                         + "; ".join(problems))
+        raise ValueError(PARAMS_PROBLEM + "; ".join(problems))
+
+
+PARAMS_PROBLEM = "params does not match the structure of NEURAL_parameters(): "
 
 
 def plain_number(value):
@@ -338,12 +376,18 @@ def _check_setting(value, default, keys, problems):
             problems.append("%s must be a dictionary like %s, not %s" % (
                 _setting_name(keys), _setting_name(keys).replace("params", "NEURAL_parameters()", 1), _kind(value)))
             return
-        problems.extend("%s is missing" % _setting_name(keys + (key,)) for key in default if key not in value)
+        problems.extend("%s is missing" % _setting_name(keys + (key,)) for key in default
+                        if key not in value and keys + (key,) not in MAY_BE_MISSING)
         problems.extend("%s is not a setting of NEURAL_parameters()" % _setting_name(keys + (key,))
                         for key in value if key not in default)
         for key in default:
             if key in value:
                 _check_setting(value[key], default[key], keys + (key,), problems)
+        return
+    if keys in STRICT_SWITCHES:
+        problem = switch_problem(value, keys)
+        if problem:
+            problems.append(problem)
         return
     expected, found = _kind(default), _kind(value)
     if found == expected or (value is None and keys in MAY_BE_NONE) \
@@ -391,6 +435,12 @@ def NEURAL_parameters():
     ---------------------------------------------------------------------
     '''
     params['REMOVE_ART'] = 1  # simple procedure to remove artefacts; 0 to turn off
+    # The first artefact check: remove the bipolar channels of an electrode whose mean correlation
+    # with the other referential channels is low (ART_REF_LOW_CORR). 1 runs it; 0 skips it alone,
+    # the other checks still run (preprocessing_EEG.main_preprocessing). Use 0 for a reference that
+    # leaves the referential channels poorly correlated, e.g. the average of C3 and C4, where this
+    # check can remove every channel. No effect when REMOVE_ART is 0.
+    params['ART_REF_CHECK'] = 1
 
     # some default values used for preterm infants (<32 weeks of gestation)
     params['ART_HIGH_VOLT'] = 1500  # in mirco Vs

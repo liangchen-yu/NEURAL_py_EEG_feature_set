@@ -70,8 +70,10 @@ def original_settings():
     comparisons stay at the original settings when this repository's
     defaults change to those of neural_eeg_features 0.6.1.
 
-    One difference: FEATURE_SET_ALL leaves out the 7 REMOVED_FEATURES (the
-    original lists 30 names, this repository accepts 23). Each call returns a
+    Two differences: FEATURE_SET_ALL leaves out the 7 REMOVED_FEATURES (the
+    original lists 30 names, this repository accepts 23); and ART_REF_CHECK,
+    a setting the original does not have, is 1 (the first artefact check
+    runs, as it always did in the original). Each call returns a
     new dictionary. Like the original, the four groups' 'freq_bands' are the
     same list as FREQ_BANDS."""
     params = dict()
@@ -82,6 +84,7 @@ def original_settings():
     params['BI_MONT'] = [['F4', 'C4'], ['F3', 'C3'], ['C4', 'T4'], ['C3', 'T3'], ['C4', 'Cz'], ['Cz', 'C3'],
                          ['C4', 'O2'], ['C3', 'O1']]
     params['REMOVE_ART'] = 1
+    params['ART_REF_CHECK'] = 1  # a setting this repository added: the first check runs, as in the original
     params['ART_HIGH_VOLT'] = 1500
     params['ART_TIME_COLLAR'] = 10
     params['ART_DIFF_VOLT'] = 200

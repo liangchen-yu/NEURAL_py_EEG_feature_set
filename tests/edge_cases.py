@@ -198,8 +198,8 @@ def inf_stand_in():
     real = preprocessing_EEG.art_per_channel
     calls = []
 
-    def stand_in(x, fs, verbose):
-        cleaned, removed = real(x, fs, verbose)
+    def stand_in(x, fs, verbose, *args, **kwargs):  # this repository also passes params
+        cleaned, removed = real(x, fs, verbose, *args, **kwargs)
         name = BIPOLAR_ORDER[len(calls)]  # NEURAL processes the channels in this order
         calls.append(name)
         for column, start, stop, value in INF_RUNS:

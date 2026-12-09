@@ -207,12 +207,14 @@ FEATURES = neural_outputs.non_ibi_features()
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_every_feature_with_numpy_settings(kind):
-    """Every number of the settings that the type holds exactly, and Fs."""
+    """Every number of the settings that the type holds exactly, and Fs.
+    Not as floats: n_fft and ART_REF_CHECK (exactly 0 or 1, not 1.0)."""
     for make in (P.NEURAL_parameters, neural_outputs.original_settings):
         def converted(node):
             return {k: converted(v) if isinstance(v, dict) else
                     kind(v) if type(v) in (int, float) and kind in kinds_of(v)
-                    and not (k == "n_fft" and issubclass(kind, np.floating)) else v for k, v in node.items()}
+                    and not (k in ("n_fft", "ART_REF_CHECK") and issubclass(kind, np.floating)) else v
+                    for k, v in node.items()}
 
         params = converted(make())
         before = copy.deepcopy(params)

@@ -585,7 +585,9 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
                          is None; a given feat_set decides both the features computed
                          and the columns (FEATURE_SET_ALL then only orders them, see
                          get_feature_names). Not read here: LP_fc, REMOVE_ART and
-                         ART_*, which preprocessing_EEG takes from NEURAL_parameters();
+                         ART_*, which preprocessing_EEG.main_preprocessing reads
+                         (from its own params, the same dictionary, or
+                         NEURAL_parameters());
                          Fs_new, BI_MONT, EEG_DATA_DIR and EEG_DATA_DIR_CSV, which
                          nothing reads (main_preprocessing's Fs_new argument and
                          utils.set_bi_montage's montage have their own defaults); and
@@ -657,6 +659,10 @@ def generate_all_features(data, save_p_l=None, channel_names=None, feat_set=None
 
     if params is None:
         params = NEURAL_parameters.NEURAL_parameters()
+        # ART_REF_CHECK is not read here (main_preprocessing reads it), but a
+        # value in NEURAL_parameters.py that check_parameters would reject is
+        # rejected here too, with the same message, as when params is given.
+        NEURAL_parameters.art_ref_check(params)
     else:
         NEURAL_parameters.check_parameters(params)
         params = copy.deepcopy(params)  # the caller's settings are never changed

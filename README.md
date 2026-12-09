@@ -145,8 +145,9 @@ In `NEURAL_parameters()`, though, the spectral, amplitude and connectivity
 (`params['FREQ_BANDS'][0][1] = 3`) changes those three groups' bands (not rEEG's band, FD's
 band or the spectral total band, which are separate lists). `FILTER_REPLACE_ARTEFACTS` is text, which
 cannot be edited in place. There is no warning for either. The preprocessing settings are not
-read by `generate_all_features` either: `preprocessing_EEG` takes `LP_fc`, `REMOVE_ART` and
-`ART_*` from `NEURAL_parameters()`, and nothing reads `Fs_new`, `BI_MONT`, `EEG_DATA_DIR`
+read by `generate_all_features` either: `preprocessing_EEG.main_preprocessing` reads `LP_fc`,
+`REMOVE_ART` and the `ART_*` settings from its own `params` (the same dictionary can be passed to
+both), or from `NEURAL_parameters()` without it (see the table below), and nothing reads `Fs_new`, `BI_MONT`, `EEG_DATA_DIR`
 or `EEG_DATA_DIR_CSV` (the sampling rate after preprocessing is the `Fs_new` argument of
 `preprocessing_EEG.main_preprocessing`, default 64 Hz; the montage is that of
 `utils.set_bi_montage`).
@@ -299,6 +300,26 @@ Artefact removal follows `REMOVE_ART` (default 1, on), as in MATLAB NEURAL;
 `preprocessing_EEG.main_preprocessing(file, remove_art=False)` turns it off for
 one run. Warning: this skips every artefact check, so use it only for data
 already checked for artefacts.
+
+The preprocessing settings, given to `main_preprocessing` as `params` or set in
+`NEURAL_parameters.py`:
+
+| Setting | Default | Effect |
+|---|---|---|
+| `params` (argument of `main_preprocessing`) | `None`: `NEURAL_parameters()` | The settings below for one call. Checked as `generate_all_features` checks its `params` (`ValueError` naming the setting, before the file is read); not changed by the call |
+| `remove_art` (argument of `main_preprocessing`) | `None`: `REMOVE_ART` | `True` or `False` overrides `REMOVE_ART` for one call |
+| `REMOVE_ART` | 1 | 0 skips all six artefact checks |
+| `ART_REF_CHECK` | 1 | 0 skips only the first check (low correlation between referential channels); the other five still run. For a reference that leaves the referential channels poorly correlated, e.g. the average of C3 and C4, where that check can remove every channel. Exactly 0 or 1: True or False, or an integer 0 or 1 (NumPy's too); not 1.0, so `ValueError` from every entry point. No effect when `REMOVE_ART` is 0. `remove_artefacts` called directly reads it too. A `params` without this key (written for an earlier version) is accepted: the key counts as 1 |
+| `ART_REF_LOW_CORR`, `ART_HIGH_VOLT`, `ART_TIME_COLLAR`, `ART_DIFF_VOLT`, `ART_DIFF_TIME_COLLAR`, `ART_DIFF_MIN_TIME`, `ART_ELEC_CHECK` | see `NEURAL_parameters.py` | Thresholds of the checks (values for preterm infants, as in the original) |
+| `LP_fc` | 30 Hz | Low-pass cut-off before downsampling |
+
+For example, for a recording referenced to the average of C3 and C4:
+```
+  params = NEURAL_parameters.NEURAL_parameters()
+  params['ART_REF_CHECK'] = 0
+  data, amount_removed = preprocessing_EEG.main_preprocessing('recording.edf', params=params)
+  feats_per_epochs, feat_pd_names, feat_st, feats_median_ch, feats_median_all = generate_all_features.generate_all_features(data, params=params)
+```
 
 
 ## Quantitative features
@@ -545,7 +566,8 @@ Results differ from the original only:
 - at the rates changed by the downsampling fix, and for recordings that are not a whole number
   of seconds at non-integer rate ratios (e.g. 200 or 250 Hz; now resampled by the ratio of the
   two rates, as in MATLAB, exact for whole-number rates);
-- with artefact removal turned off (`REMOVE_ART = 0` or `remove_art=False`);
+- with artefact removal turned off (`REMOVE_ART = 0` or `remove_art=False`), or only its first
+  check (`ART_REF_CHECK = 0`);
 - for FD with three or more frequency bands or `params['FD']['method'] = 'katz'`: `main_fd`
   now counts one band per row of `freq_bands` and reads `method`, as in MATLAB. Called
   directly, it also accepts the empty `[]` and single-row `[[low, high]]` band layouts, which

@@ -3741,7 +3741,8 @@ work above (744ba99) and does not change it. It carries out two decisions of the
 a separate setting to skip the first (referential) artefact check, independent of `REMOVE_ART`,
 for recordings with a C3/C4-average reference, where that check can remove every channel; and the
 settings shown in groups (artefact, spectral, ...), with the groups marked in the parameters file.
-It starts with a fix in the same check. Default results do not change.
+It starts with a fix in the same check (A1); A2 (settings per call) and A3 (the new setting) carry
+out the first decision. Default results do not change.
 
 ### A1. A flagged electrode in no bipolar channel
 
@@ -3767,7 +3768,8 @@ it went in. Before the fix, the four tests with a flagged electrode in no channe
 
 **Verification.** The full suite passes (5,752 tests, the 5 above included); all 170 comparisons
 with your fixtures pass. A comparison with 744ba99 on synthetic inputs (227 calls) gave
-byte-identical outputs and printed messages in 209 calls: every `main_preprocessing` call
+matching outcomes in 209 calls (the same outputs and printed messages, byte for byte, or the same
+error): every `main_preprocessing` call
 (20: two 300 s recordings at 256 Hz and eight 120 s recordings at 200 and 256 Hz, with spikes
 and with a C3/C4-average reference, artefact removal on and off), every `generate_all_features`
 call at the defaults and at the original settings (6), and 183 direct `remove_artefacts` calls
@@ -3775,6 +3777,125 @@ call at the defaults and at the original settings (6), and 183 direct `remove_ar
 any one electrode replaced by noise). The other 18 are the calls that stopped with this
 `IndexError` before (a recording without C3 or C4 in which an electrode of no channel is
 flagged; one of them without added noise, the loose F4 of the artefact recording without C4);
-they now complete. Two calls fail in both versions, for reasons unrelated to this fix: an infinite
-input (the original's failure, which the edge-case tests check is kept) and a 120 s recording, shorter than one rEEG window at the
-defaults.
+they now complete. Two calls fail in both versions, with the same error, for reasons unrelated to
+this fix: an infinite input (the original's failure, which the edge-case tests check is kept) and
+a 120 s recording, shorter than one rEEG window at the defaults.
+
+### A2. Preprocessing settings per call
+
+**Before.** `preprocessing_EEG.main_preprocessing` took one setting per call, `remove_art`.
+`remove_artefacts`, `art_per_channel` and `LPF_zero_phase` read the artefact thresholds and the
+low-pass cut-off from `NEURAL_parameters()` themselves, so a program (the web app, for example)
+could change them only by editing `NEURAL_parameters.py`.
+
+**After.** `main_preprocessing(..., params=None)` takes the settings as `generate_all_features`
+does, so one dictionary can be passed to both. `params` is checked with
+`NEURAL_parameters.check_parameters` before the file is read (`ValueError` naming the setting),
+copied (the caller's dictionary is never changed), and its NumPy numbers are used as plain
+numbers (`plain_settings`). It gives `REMOVE_ART`, `ART_REF_CHECK` (A3), the `ART_*` thresholds
+and `LP_fc`; `remove_art`, if given, still overrides `REMOVE_ART`. `remove_artefacts`,
+`art_per_channel` and `LPF_zero_phase` take the same `params` (`None`: `NEURAL_parameters()`, as
+before; not checked there). Not read, as before: `Fs_new` (the rate is the `Fs_new` argument) and
+`BI_MONT` (the montage is `utils.set_bi_montage`'s). In the tests, the stand-in for
+`art_per_channel` (`tests/edge_cases.py`, the +inf line) passes the new argument on.
+
+**Tests.** `tests/test_preprocessing_params.py`, 15 tests, on the first 120 s of the synthetic
+artefact recording (256 Hz): `params=None` and `params=NEURAL_parameters()` give the same; a
+setting given per call (`ART_HIGH_VOLT`, `LP_fc`, `REMOVE_ART`) gives exactly what the same
+setting in `NEURAL_parameters.py` gives, and differs from the default. Its effect, against values
+that do not come from the code under test: `ART_HIGH_VOLT = 3000` leaves the 2000 uV burst to the
+sudden-jump check, which removes it with its collars (2 s of 120 s); `LP_fc = 10` removes more
+than 99 % of the 15-30 Hz power and keeps the 1-8 Hz power within 1 %. Also: `remove_art`
+overrides `REMOVE_ART` both ways; the caller's dictionary is unchanged (NumPy numbers stay NumPy
+numbers, with the same result as plain ones), and `remove_artefacts` and `LPF_zero_phase` receive
+a copy, groups and lists included, with plain numbers (nothing below writes to `params` today, so
+outputs alone cannot show this); a missing setting, an unknown one, text for a number
+and text for a switch are rejected before the file is read; the three functions called directly
+read `params`.
+
+### A3. `ART_REF_CHECK`: skipping the first artefact check alone
+
+**Before.** The first artefact check (low correlation between referential channels) could be
+skipped only with all the others (`REMOVE_ART = 0`), or by calling `remove_artefacts` directly
+without referential data, as MATLAB allows (A1 and the earlier crash fix made that work). On a
+recording referenced to the average of C3 and C4 the check removes all 8 bipolar channels
+(`tests/test_remove_art_switch.py`, synthetic, 200 Hz).
+
+**After.** New setting `ART_REF_CHECK`, default 1, in the artefact section of
+`NEURAL_parameters()` and among the 0/1 switches (`SWITCHES`). With 0, and artefact removal on,
+`main_preprocessing` passes no referential data to `remove_artefacts`, which then skips the first
+check, as MATLAB `remove_artefacts.m` (line 65) does without them; the other five checks still run.
+`REMOVE_ART = 0` (or `remove_art=False`) takes precedence. It is read from `params` (A2) or,
+without `params`, from `NEURAL_parameters.py`. It must be exactly 0 or 1: True or False (Python's
+or NumPy's), or an integer (Python's or NumPy's) equal to 0 or 1; not a float (not even 0.0 or
+1.0), NaN, text, None, an array, or NumPy's timedelta64 (an integer type for NumPy, so a
+`timedelta64(0)` would otherwise count as 0) and datetime64. The four entry points
+(`check_parameters`, `generate_all_features`, `main_preprocessing`, before the file is read, and
+`remove_artefacts`) accept the same values and reject the others with the same `ValueError`
+message (`NEURAL_parameters.switch_problem`, for the settings in `STRICT_SWITCHES`; the older
+switches keep their behaviour). This holds for a value given in `params` and for the value in
+`NEURAL_parameters.py` when no `params` is given: that value is checked as it is, before
+`plain_settings` converts any NumPy number (`np.array(0)` would otherwise become 0 and skip the
+check), and `generate_all_features`, which does not read the switch, checks it too. A key missing
+from a given `params` counts as 1 (below). `remove_artefacts` called directly reads it from its
+`params` too: with 0 it skips the check whatever referential data it is given (they are then not
+used, and not changed); with 1 it is as before, and empty referential data still skip the check.
+
+A `params` dictionary written for an earlier version, without the new key, is still accepted by
+`generate_all_features`, `main_preprocessing` and `remove_artefacts`: the missing key counts as 1,
+the default (`NEURAL_parameters.MAY_BE_MISSING`, which `check_parameters` consults; the caller's
+dictionary is not changed). An explicit value other than those above is rejected. The
+tests' `original_settings()` includes the key (1, as the original always ran the check); the
+original NEURAL does not read it.
+
+**Tests.** 39 new tests in `tests/test_remove_art_switch.py` (43 in the file), synthetic
+recordings written by `utils.gen_test_EEGdata` (120 s) and, for the direct calls, the first 120 s
+of the synthetic artefact recording (256 Hz):
+
+- default on: the referential data reach `remove_artefacts`; 1, True and NumPy True pass them,
+  0, False and NumPy 0 pass none;
+- the C3/C4-average recording at 200 Hz with spikes in F4: with the check, all 8 channels are
+  NaN; without it, all 8 are kept and the sudden-jump check still removes the spikes. Expected
+  values that do not come from the code under test: re-referencing does not change the bipolar
+  channels, so the result equals that of the same EEG with its ordinary reference, where the
+  check removes nothing: the same NaN and amounts removed, values within 1 uV (each EDF file
+  stores its samples in 0.17 uV steps);
+- where the check removes nothing (a clean recording, and one with spikes), off gives exactly the
+  same as on;
+- `REMOVE_ART = 0` and `remove_art=False` take precedence (`remove_artefacts` is not called);
+- off in `params` and off in `NEURAL_parameters.py` give exactly the same;
+- 2, -1, 0.5, NaN, 1.0, 0.0, NumPy 1.0, `timedelta64(0, "s")`, a datetime64, text, None, a
+  zero-dimensional array and a list are each rejected by `check_parameters`,
+  `generate_all_features`, `main_preprocessing` (before the file is read) and `remove_artefacts`
+  called directly, with the same message;
+- without `params`, `np.array(0)`, `np.array(1)`, 2, NumPy 0.0 and `timedelta64(0, "s")` in
+  `NEURAL_parameters.py` are each rejected by the same four, with the same message;
+- 0, 1, True, False, NumPy 0 and NumPy True are accepted by all four (the features the same as at
+  the defaults; `remove_artefacts` runs the check or not);
+- `remove_artefacts` called directly: 0 skips the check although referential data are given (the
+  same result as giving none, the coupling check still removes C4_Cz, the data unchanged); 1 gives
+  the same as before (F4_C4 and C4_Cz removed);
+- a full `params` without the key is accepted by `check_parameters`, and gives the same as the
+  defaults in `main_preprocessing` (on the C3/C4-average recording: the check runs),
+  `remove_artefacts` and `generate_all_features`, without the key being added to it.
+
+`tests/test_numpy_numbers.py` converts every number of the settings to each NumPy type it holds
+exactly; `ART_REF_CHECK` is now left out of the float types (as `n_fft` already was), since 1.0 is
+rejected. It is still converted to the integer types.
+
+**Verification (A2 and A3).** The full suite passes (5,806 tests: the 5,752 of A1, the 15 and 39
+above); all 170 comparisons with your fixtures pass. A comparison with A1 (d511306) on synthetic
+inputs (261 calls) gave matching outcomes in all of them (the same outputs and printed messages,
+byte for byte, or the same error in the two calls that fail in both, as for A1): the 227 calls of
+A1's comparison, among them every `generate_all_features` call at the defaults and at the
+original settings, and 34 more with the defaults passed explicitly (`main_preprocessing` with
+`params=NEURAL_parameters()` and with `ART_REF_CHECK` given as 1 and as True, on the ten
+recordings; `remove_artefacts` and `LPF_zero_phase` with `params`, with missing samples; features
+of the two 300 s recordings through that path), each compared with the call without `params`
+before. 23 planted faults in the new code (the switch ignored, inverted or not checked, also in a
+direct call of `remove_artefacts`; only its type checked in `check_parameters`; any integer, whole
+floats, zero-dimensional arrays or a timedelta64 accepted; the file's value checked only after
+`plain_settings`, or not at all in `generate_all_features`; removal forced when it is off; a
+missing key rejected; no structure check; no copy; no plain numbers; `remove_art` not overriding; `params` not passed on,
+or ignored, at each of the three functions; and others) each fail at least one of the tests
+above.

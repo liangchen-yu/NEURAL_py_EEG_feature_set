@@ -7,7 +7,7 @@ Maintained fork (see README, "Maintenance"). With the same library versions, the
 identical to release 0.1.3 (commit 78c9425), except at the rates changed by the downsampling fix
 (odd multiples of 32 Hz above 64 Hz), for recordings that are not a whole number of seconds at
 non-integer rate ratios (e.g. 200 or 250 Hz), when artefact removal is turned off
-(`REMOVE_ART = 0` or `remove_art=False`), for `spectral_diff` (see "Output changes"), for FD
+(`REMOVE_ART = 0` or `remove_art=False`) or only its first check (`ART_REF_CHECK = 0`), for `spectral_diff` (see "Output changes"), for FD
 with three or more frequency bands or `method = 'katz'` (and `main_fd`, called directly, now
 accepts the empty `[]` and single-row `[[low, high]]` band layouts, which raised `IndexError`
 before), for band-pass and high-pass filters
@@ -904,6 +904,29 @@ ported one at a time; each is listed, with before, after, reason and verificatio
 - GitHub Actions workflow `.github/workflows/uv-drift.yml`: on Windows and Ubuntu, builds the
   `uv.lock` environment and runs the tests against the committed reference values. It is for
   information only: a tolerance failure does not fail the workflow.
+- `preprocessing_EEG.main_preprocessing(..., params=None)`: the preprocessing settings per call,
+  as `generate_all_features` takes them, so one dictionary can be passed to both. `params` is
+  checked with `NEURAL_parameters.check_parameters` before the file is read (`ValueError` naming
+  the setting) and is not changed by the call. It gives `REMOVE_ART`, `ART_REF_CHECK`, the
+  `ART_*` thresholds and `LP_fc`; the `remove_art` argument still overrides `REMOVE_ART`.
+  `remove_artefacts`, `art_per_channel` and `LPF_zero_phase` take the same `params` (not checked
+  there). Without `params`, the settings come from `NEURAL_parameters()`, as before: default
+  results do not change. `tests/test_preprocessing_params.py`.
+- New setting `ART_REF_CHECK` (default 1): 0 skips only the first artefact check (low correlation
+  between referential channels); the other five checks still run. `main_preprocessing` then
+  passes no referential data to `remove_artefacts`, as MATLAB `remove_artefacts.m` skips that
+  check without them. For recordings whose reference leaves the referential channels poorly
+  correlated, e.g. the average of C3 and C4, where that check can remove every channel. Must be
+  exactly 0 or 1: True or False, or an integer equal to 0 or 1 (Python's or NumPy's; not 1.0,
+  NaN, text, None or a timedelta64). `check_parameters`, `generate_all_features`,
+  `main_preprocessing` and `remove_artefacts` accept the same values and reject the others with
+  the same `ValueError` message, whether the value is given in `params` or comes from
+  `NEURAL_parameters.py` (checked as it is, before any NumPy number is converted). No effect when artefact removal is off.
+  `remove_artefacts` called directly reads it from its `params` too: with 0 it skips the check
+  even when referential data are given. A `params` dictionary written for an earlier version,
+  without this key, is still accepted by `generate_all_features`, `main_preprocessing` and
+  `remove_artefacts`: the missing key counts as 1 (`NEURAL_parameters.MAY_BE_MISSING`). Default
+  results do not change. `tests/test_remove_art_switch.py`.
 
 ## [0.1.3] - 25-08-2022
 ### Changed

@@ -2,6 +2,7 @@
 # Date started: 30/01/2020
 # Last updated: <25/07/2022 16:40:13 (BrianM)>
 
+import copy
 from fractions import Fraction
 
 import pandas as pd
@@ -120,19 +121,24 @@ def overlap_epochs(x, Fs, L_window, overlap=50, window_type="rect"):
     return x_epochs, x_epochs_inds.astype(int)
 
 
-def art_per_channel(x, Fs, DBverbose):
+def art_per_channel(x, Fs, DBverbose, params=None):
     """
     Remove artefacts on a per-channel basis
 
     :param DBverbose:
     :param x: data from a single channel - numpy array
     :param Fs: sampling frequency
+    :param params: settings, a dictionary like NEURAL_parameters() returns
+        (not checked here; main_preprocessing checks it); reads ART_ELEC_CHECK,
+        ART_TIME_COLLAR, ART_HIGH_VOLT, ART_DIFF_TIME_COLLAR, ART_DIFF_MIN_TIME
+        and ART_DIFF_VOLT. Default None: NEURAL_parameters().
     :return: x, data with artefacts set as nan
 
     Mutates x in place, so it must be writable. remove_artefacts passes a
     channel copy because pandas 3 arrays can be read-only.
     """
-    params = NEURAL_parameters.NEURAL_parameters()
+    if params is None:
+        params = NEURAL_parameters.NEURAL_parameters()
 
     # DBverbose = 1
     N = len(x)  # verify / check this
@@ -250,7 +256,7 @@ def art_per_channel(x, Fs, DBverbose):
     return x, amount_removed
 
 
-def remove_artefacts(data, ch_labels, Fs, data_ref, ch_labels_ref):
+def remove_artefacts(data, ch_labels, Fs, data_ref, ch_labels_ref, params=None):
     """
     remove_artefacts: simple procedure to remove artefacts
 
@@ -262,8 +268,21 @@ def remove_artefacts(data, ch_labels, Fs, data_ref, ch_labels_ref):
                     e.g. ['C3-O1','C4-O2', 'F3-C3', 'F4-C4']
         Fs        - sampling frequency (in Hz)
         data_ref  - EEG data, in referential  montage; size: (N_channels+1) x N
+                    An empty DataFrame (pd.DataFrame()) skips the first check
+                    (low correlation between referential channels), as MATLAB
+                    remove_artefacts.m does without referential data; the
+                    other checks still run. With params['ART_REF_CHECK'] 0 the
+                    check is skipped in the same way, whatever data_ref holds
+                    (data_ref is then not used, and not changed).
         ch_refs   - List of referential channel labels,
                     e.g. ['C3','C4','F3','F4']
+        params    - settings, a dictionary like NEURAL_parameters() returns
+                    (its structure is not checked here; main_preprocessing
+                    checks it); reads ART_REF_CHECK (1 if missing; ValueError
+                    unless exactly 0 or 1, as check_parameters: see
+                    NEURAL_parameters.switch_problem), ART_REF_LOW_CORR and, through
+                    art_per_channel, the other ART_* thresholds. Default None:
+                    NEURAL_parameters().
 
     Outputs:
         data - EEG data after processing, in bipolar montage, size: N_channels x N  (pandas dataframe)
@@ -296,7 +315,10 @@ def remove_artefacts(data, ch_labels, Fs, data_ref, ch_labels_ref):
         eeg_art = preprocessing_EEG.remove_artefacts(data_st['eeg_data'].copy(), data_st['ch_labels'], data_st['Fs'],
                                          data_st['eeg_data_ref'], data_st['ch_labels_ref'])
     """
-    params = NEURAL_parameters.NEURAL_parameters()
+    if params is None:
+        params = NEURAL_parameters.NEURAL_parameters()
+    if not NEURAL_parameters.art_ref_check(params):
+        data_ref = pd.DataFrame()  # skip the first check, as without referential data
     DBverbose = 1
 
     N, N_channels = data.shape
@@ -420,7 +442,7 @@ def remove_artefacts(data, ch_labels, Fs, data_ref, ch_labels_ref):
 
     for n in ichannels:
         data[ch_labels[n]], tmpp = art_per_channel(
-            data[ch_labels[n]].to_numpy(copy=True), Fs, DBverbose
+            data[ch_labels[n]].to_numpy(copy=True), Fs, DBverbose, params=params
         )
         if ct == 0:
             amount_removed[ct, :] = tmpp
@@ -446,7 +468,7 @@ def remove_artefacts(data, ch_labels, Fs, data_ref, ch_labels_ref):
     return data, out
 
 
-def LPF_zero_phase(pd_data, Fs):
+def LPF_zero_phase(pd_data, Fs, params=None):
     """
 
     (pd) -> pd
@@ -456,8 +478,12 @@ def LPF_zero_phase(pd_data, Fs):
     > LPF_zero_phase(data)
     data
 
+    params: settings, a dictionary like NEURAL_parameters() returns (not
+    checked here; main_preprocessing checks it); reads LP_fc, the cut-off in
+    Hz. Default None: NEURAL_parameters().
     """
-    params = NEURAL_parameters.NEURAL_parameters()
+    if params is None:
+        params = NEURAL_parameters.NEURAL_parameters()
     lp = params["LP_fc"]
 
     cols = list(pd_data.columns)
@@ -529,7 +555,7 @@ def signal_downsample(pd_data, Fs, Fs_new):
     return pd_data_downsample, Fs_new
 
 
-def main_preprocessing(file, save_converted=None, save=0, Fs_new=64, remove_art=None):
+def main_preprocessing(file, save_converted=None, save=0, Fs_new=64, remove_art=None, params=None):
     """
     This function is used to  a) read in EEG from .edf files
                               b) remove artefacts (optional; see remove_art)
@@ -537,36 +563,75 @@ def main_preprocessing(file, save_converted=None, save=0, Fs_new=64, remove_art=
                               d) downsample
                               e) save as .csv file
 
-    remove_art: None uses REMOVE_ART (default 1, on), as in MATLAB
+    params: settings, a dictionary like NEURAL_parameters() returns, e.g.
+        params = NEURAL_parameters.NEURAL_parameters();
+        params['ART_HIGH_VOLT'] = 1000. Default None: NEURAL_parameters().
+        It must have the structure of NEURAL_parameters(), else ValueError
+        names the setting (NEURAL_parameters.check_parameters), before the
+        file is read. It is not changed by the call, and the same params can
+        be passed to generate_all_features. Read here: REMOVE_ART (unless
+        remove_art is given), ART_REF_CHECK, the ART_* thresholds and LP_fc.
+        Not read: Fs_new (the rate after preprocessing is the Fs_new
+        argument) and BI_MONT (the montage is utils.set_bi_montage's).
+
+    remove_art: None uses params['REMOVE_ART'] (default 1, on), as in MATLAB
         resample_savemat.m. True runs removal; False sends the bipolar
         montage directly to the filter and returns amount_removed=None.
+        Given, it overrides params['REMOVE_ART'].
 
     Warning: False skips all six checks: referential low correlation,
     electrode coupling, zeros, high amplitude, constant values and sudden
     jumps. Use only data already checked for artefacts.
+
+    params['ART_REF_CHECK']: 1 (default) runs all six checks; 0 skips only
+        the first (low correlation between referential channels): the
+        referential data are not passed to remove_artefacts, as MATLAB
+        remove_artefacts.m (line 65) skips that check without them. The other
+        five checks still run. For recordings whose reference leaves the
+        referential channels poorly correlated, e.g. the average of C3 and
+        C4, where that check can remove every channel. Must be exactly 0 or
+        1 (True or False, or an integer 0 or 1; not 1.0: see
+        NEURAL_parameters.switch_problem), else ValueError, with the message
+        of check_parameters. No effect when artefact removal is off. A
+        params without this key (written for an earlier version) is
+        accepted: the key counts as 1.
     """
+    if params is None:
+        params = NEURAL_parameters.NEURAL_parameters()
+    else:
+        NEURAL_parameters.check_parameters(params)
+        params = copy.deepcopy(params)  # the caller's settings are never changed
+    # ART_REF_CHECK as given (in params or in NEURAL_parameters.py), before
+    # plain_settings could turn e.g. np.array(0) into 0; 1 if missing. Checked
+    # before the file is read.
+    ref_check = NEURAL_parameters.art_ref_check(params)
+    params = NEURAL_parameters.plain_settings(params)
+
     data, ch_fs = load_edf_EEG_file(file)
     Fs = ch_fs[0]  # Assuming all EEG channels
 
     montage_data, dum = utils.set_bi_montage(data, Fs)
 
     if remove_art is None:
-        remove_art = NEURAL_parameters.NEURAL_parameters()["REMOVE_ART"]
+        remove_art = params["REMOVE_ART"]
 
     # Match MATLAB resample_savemat.m:120-122.
     if remove_art:
+        # Without referential data remove_artefacts skips its first check.
+        data_ref = data if ref_check else pd.DataFrame()
         clean_data, amount_removed = remove_artefacts(
             montage_data.copy(),
             np.array(list(montage_data.columns)),
             Fs,
-            data,
-            np.array(list(data.columns)),
+            data_ref,
+            np.array(list(data_ref.columns)),
+            params=params,
         )
     else:
         clean_data = montage_data
         amount_removed = None
 
-    filtered_data = LPF_zero_phase(clean_data.copy(), Fs)
+    filtered_data = LPF_zero_phase(clean_data.copy(), Fs, params=params)
 
     down_sampled_data, Fs = signal_downsample(filtered_data.copy(), Fs, Fs_new)
 
